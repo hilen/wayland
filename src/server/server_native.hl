@@ -1,0 +1,47 @@
+import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_sub.h> <hw_seat.h> <hw_data_server.h> <hw_text.h> {
+    FrameView = struct HwView *
+        hw_copy(view: FrameView) -> [U32] {
+        length: count
+        ownership: borrowed
+    }
+    Host {
+        type: struct wl_display
+        ownership: owned
+        drop: wl_display_destroy
+    }
+    EventLoop {
+        type: struct wl_event_loop
+        ownership: borrowed
+    }
+    hw_subcompositor(display: Host) -> Bool
+    hw_text_protocols(display: Host) -> Bool
+    hw_text_send(display: Host, text: Text, preedit: Bool) -> Bool
+    hw_manager(display: Host) -> Bool
+    hw_drag_to(display: Host, id: U64, time: U32, x: I32, y: I32) -> Bool
+    hw_end_drag(display: Host, deliver: Bool) -> Bool
+    hw_seat(display: Host) -> Bool
+    hw_focus(display: Host, id: U64, x: I32, y: I32) -> Bool
+    hw_pointer_event(display: Host, kind: I32, time: U32, x: I32, y: I32) -> Bool
+    hw_wheel(display: Host, time: U32, horizontal: Bool, steps: I32, inverted: Bool) -> Bool
+    hw_repeat_key(display: Host, time: U32, code: U32) -> Bool
+    hw_contact(display: Host, id: I32, major: I32, minor: I32, angle: I32) -> Bool
+    hw_key(display: Host, time: U32, code: U32, down: Bool) -> Bool
+    hw_touch(display: Host, kind: I32, time: U32, id: I32, x: I32, y: I32) -> Bool
+    hw_shells(display: Host) -> Bool
+    hw_configure_window(display: Host, id: U64, width: I32, height: I32, maximized: Bool, fullscreen: Bool, active: Bool, suspended: Bool, constrained: U32) -> Bool
+    hw_configure(display: Host, id: U64, width: I32, height: I32) -> Bool
+    hw_close(display: Host, id: U64) -> Bool
+    hw_output(display: Host, x: I32, y: I32, width: I32, height: I32, scale: I32) -> Bool
+    hw_start(display: Host, notify: (Text, U64, U64, I32, I32, I32, I32, Text, FrameView) -> Void) -> Bool {
+        lifetime: display
+        context: data
+    }
+    wl_display_create -> Host?
+    wl_display_add_socket(display: Host, name: Text) -> I32
+    wl_display_get_event_loop(display: Host) -> EventLoop {
+        lifetime: display
+    }
+    wl_event_loop_dispatch(loop: EventLoop, timeout: I32) -> I32
+    wl_display_flush_clients(display: Host)
+    wl_display_destroy_clients(display: Host)
+}

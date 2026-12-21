@@ -1,0 +1,11 @@
+[package]
+name = "wayland"
+version = "0.1.0"
+
+[dependencies]
+gm = { path = "../gm" }
+
+[native]
+wayland-client = ">=1.26"
+wayland-server = ">=1.26"
+xkbcommon = ">=1.0"

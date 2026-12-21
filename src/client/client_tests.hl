@@ -1,0 +1,24 @@
+import std.system
+
+test read_desktop_globals {
+    display = client(env("WAYLAND_DISPLAY"))?
+    globals = display.globals?
+    found = false
+    for item in globals {
+        if item.interface == "wl_compositor" {
+            expect(item.negotiate(1)? == 1)
+            found = true
+        }
+    }
+    expect(found)
+    monitors = display.outputs?
+    expect(not monitors.is_empty)
+    for monitor in monitors {
+        expect(monitor.bounds.width > 0 and monitor.bounds.height > 0)
+        expect(monitor.scale > 0)
+    }
+    surface = display.create_surface?
+    surface.damage(gm.rect<I32>(0, 0, 10, 10))?
+    surface.commit()
+    display.roundtrip?
+}

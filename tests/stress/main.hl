@@ -1,0 +1,59 @@
+sync_client(host: wayland.Server, display: wayland.Display) -> Result {
+    pending = display.sync?
+    host.dispatch(200)?
+    for i = 0..8 {
+        if pending.done {
+            return Ok
+        }
+        display.wait(250)?;
+    }
+    Err("sync response timed out")
+}
+
+cycle(host: wayland.Server, name: Text) -> Result {
+    display = wayland.client(Some(name))?
+    host.dispatch(200)?
+    sync_client(host, display)?
+    top = display.window("Stress", "test")?
+    sync_client(host, display)?
+    if not top.ready {
+        return Err("window did not configure")
+    }
+    buffer = display.buffer(64, 32, false)?
+    pixels: [U32] = []
+    for i = 0..2048 {
+        pixels.append(U32(i))
+    }
+    for i = 0..10 {
+        pixels[0] = U32(i)
+        buffer.write(pixels)?
+        done = top.surface.present_with_release(buffer)?
+        sync_client(host, display)?
+        if not done.done or buffer.busy {
+            return Err("buffer release missing")
+        }
+    }
+    Ok
+}
+
+main {
+    name = "hilen-stress"
+    host = wayland.server(name)?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) })?
+    baseline = read_folder("/proc/self/fd")?.count
+    cycles = if env("WAYLAND_SOAK") == None {
+        1000
+    } else {
+        180000
+    }
+    for i = 0..cycles {
+        cycle(host, name.clone())?
+        host.dispatch(100)?
+        after = read_folder("/proc/self/fd")?.count
+        if after != baseline {
+            eprint("descriptor count changed after cycle {i} from {baseline} to {after}")
+            exit(1)
+        }
+    }
+    print("{cycles} connections, {cycles * 10} frames, {baseline} descriptors")
+}

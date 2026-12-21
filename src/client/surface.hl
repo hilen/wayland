@@ -1,0 +1,125 @@
+Surface {
+    handle: NativeSurface
+}
+
+Display {
+    create_surface -> Result<Surface> {
+        roundtrip?
+        bind_surface
+    }
+
+    bind_surface -> Result<Surface> {
+        global = compositor_global?
+        hw_surface_new(factory, global.name, global.negotiate(7)?) {
+            Some(handle) Ok(Surface { handle: handle })
+            None Err("cannot create a Wayland surface")
+        }
+    }
+}
+
+Surface {
+    damage(area: gm.Rect<I32>) -> Result {
+        if area.width < 0 or area.height < 0 {
+            return Err("negative surface damage size")
+        }
+        wl_surface_damage(handle, area.x, area.y, area.width, area.height)
+        Ok
+    }
+
+    commit {
+        wl_surface_commit(handle)
+    }
+}
+
+Display {
+    compositor_global -> Result<Global> {
+        for item in catalog.entries {
+            if item.interface == "wl_compositor" {
+                return Ok(item.clone())
+            }
+        }
+        Err("display has no compositor")
+    }
+}
+
+Surface {
+    set_scale(scale: I32) -> Result {
+        if scale < 1 or wl_surface_get_version(handle) < 3 {
+            return Err("buffer scale needs a positive value and surface version 3")
+        }
+        hw_scale(handle, scale)
+        Ok
+    }
+
+    set_transform(transform: I32) -> Result {
+        if transform < 0 or transform > 7 or wl_surface_get_version(handle) < 2 {
+            return Err("invalid or unsupported buffer transform")
+        }
+        wl_surface_set_buffer_transform(handle, transform)
+        Ok
+    }
+
+    damage_buffer(area: gm.Rect<I32>) -> Result {
+        if area.width < 0 or area.height < 0 or wl_surface_get_version(handle) < 4 {
+            return Err("invalid or unsupported buffer damage")
+        }
+        wl_surface_damage_buffer(handle, area.x, area.y, area.width, area.height)
+        Ok
+    }
+}
+
+Surface {
+    version = wl_surface_get_version(handle)
+
+    preferred_scale = hw_preferred_scale(handle)
+
+    preferred_transform = hw_preferred_transform(handle)
+
+    offset(point: gm.Point<I32>) -> Result {
+        if version < 5 {
+            return Err("buffer offsets require surface version 5")
+        }
+        wl_surface_offset(handle, point.x, point.y)
+        Ok
+    }
+
+    present_with_release(buffer: Buffer) -> Result<Sync> {
+        if version < 7 {
+            return Err("per-commit release requires surface version 7")
+        }
+        callback = hw_present_release(handle, buffer.storage) else {
+            return Err("cannot present this buffer")
+        }
+        watch_sync(callback)
+    }
+}
+
+ChildSurface {
+    role: NativeChild
+    surface: Surface
+}
+
+ChildSurface {
+    move_to(position: gm.Point<I32>) {
+        wl_subsurface_set_position(role, position.x, position.y)
+    }
+
+    synchronize(enabled: Bool) {
+        if enabled {
+            wl_subsurface_set_sync(role)
+        } else {
+            wl_subsurface_set_desync(role)
+        }
+    }
+}
+
+Display {
+    child(parent: Surface) -> Result<ChildSurface> {
+        name = global_name("wl_subcompositor", 1)?
+        surface = bind_surface?
+        hw_child(surface.handle, parent.handle, registry, name) {
+            Some(role) Ok(ChildSurface { role: role surface: surface })
+            None Err("cannot create a child for this surface")
+        }
+    }
+}

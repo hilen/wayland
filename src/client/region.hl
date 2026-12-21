@@ -1,0 +1,78 @@
+RegionStep {
+    area: gm.Rect<I32>
+    add: Bool
+}
+
+Region {
+    infinite: Bool = false
+    steps: [RegionStep] = []
+}
+
+Region {
+    add(area: gm.Rect<I32>) {
+        steps.append(RegionStep { area: area add: true })
+    }
+
+    subtract(area: gm.Rect<I32>) {
+        steps.append(RegionStep { area: area add: false })
+    }
+
+    contains(point: gm.Point<I32>) {
+        inside = infinite
+        for step in steps {
+            area = step.area
+            if point.x >= area.x and point.y >= area.y and I64(point.x) - I64(area.x) < I64(area.width) and I64(point.y) - I64(area.y) < I64(area.height) {
+                inside = step.add
+            }
+        }
+        inside
+    }
+}
+
+Display {
+    set_region(surface: Surface, region: Region, input: Bool) -> Result {
+        if region.infinite {
+            if not input or not region.steps.is_empty {
+                return Err("only a full input region can be infinite")
+            }
+            hw_reset_region(surface.handle, true)
+            return Ok
+        }
+        global = compositor_global?
+        native = hw_region_new(factory, global.name, global.negotiate(7)?) else {
+            return Err("cannot allocate a region")
+        }
+        for step in region.steps {
+            r = step.area
+            if r.width <= 0 or r.height <= 0 {
+                return Err("a region rectangle needs positive dimensions")
+            }
+            if step.add {
+                wl_region_add(native, r.x, r.y, r.width, r.height)
+            } else {
+                wl_region_subtract(native, r.x, r.y, r.width, r.height)
+            }
+        }
+        if not hw_apply_region(surface.handle, native, input) {
+            return Err("surface belongs to another display")
+        }
+        Ok
+    }
+
+    set_input_region(surface: Surface, region: Region) -> Result {
+        set_region(surface, region, true)
+    }
+
+    set_opaque_region(surface: Surface, region: Region) -> Result {
+        set_region(surface, region, false)
+    }
+}
+
+Surface {
+    frame -> Result<Sync> {
+        callback = wl_surface_frame(handle) else {
+            return Err("cannot request a frame callback")
+        }
+        watch_sync(callback)
+    }
+}

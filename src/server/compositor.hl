@@ -1,0 +1,288 @@
+import std.thread
+
+Client {
+    id: U64
+    status: Atomic<Bool>
+    listeners: Weak<Listeners>
+}
+
+Client {
+    connected = status.load
+
+    on(kind: EventKind, handler: Event -> Void) -> Result<Subscription> {
+        if not connected or not listeners.alive {
+            return Err("client is gone")
+        }
+        Ok(listeners.on(id, kind, handler))
+    }
+}
+
+SurfaceLife {
+    destroyed: Bool = false
+    current: SurfaceState = SurfaceState {}
+}
+
+ServerSurface {
+    id: U64
+    client: Client
+    life: Mutex<SurfaceLife>
+    scene: Weak<Scene>
+}
+
+ServerSurface {
+    destroyed = life.load.destroyed
+
+    state = life.load.current
+
+    on(kind: EventKind, handler: Event -> Void) -> Result<Subscription> {
+        require_live?
+        Ok(scene.listeners.on(id, kind, handler))
+    }
+
+    request_redraw -> Result {
+        require_live?
+        scene.emit(Event { kind: Redraw client: client.clone() surface: Some(self.clone()) state: state })
+        Ok
+    }
+
+    require_live -> Result {
+        if not scene.alive or destroyed or not client.connected {
+            return Err("surface is gone")
+        }
+        Ok
+    }
+}
+
+Compositor {
+    scene: Weak<Scene>
+}
+
+Compositor {
+    on(kind: EventKind, handler: Event -> Void) -> Result<Subscription> {
+        if not scene.alive {
+            return Err("compositor is gone")
+        }
+        Ok(scene.listeners.on(0, kind, handler))
+    }
+
+    next -> Pending? {
+        if not scene.alive {
+            return None
+        }
+        scene.queue.next
+    }
+
+    count = if scene.alive {
+        scene.queue.count
+    } else {
+        0
+    }
+
+    dispatch -> I64 {
+        limit = count
+        for i = 0..limit {
+            item = next else {
+                return i
+            }
+            if not item.dispatch {
+                return i
+            }
+        }
+        limit
+    }
+}
+
+Scene {
+    clients: [U64: Client] = [:]
+    surfaces: [U64: ServerSurface] = [:]
+    buffer_damage: [U64: [gm.Rect<I32>]] = [:]
+    staged: [U64: SurfaceState] = [:]
+    cached: [U64: SurfaceState] = [:]
+    pending: [U64: [gm.Rect<I32>]] = [:]
+    inputs: [U64: Region] = [:]
+    opaque: [U64: Region] = [:]
+    queue: EventQueue = EventQueue {}
+    listeners: Heap<Listeners> = Heap.new(Listeners {})
+}
+
+Scene {
+    emit(event: Event) {
+        id = event.surface {
+            Some(surface) surface.id
+            None U64(0)
+        }
+        targets = listeners.matching(event.kind, event.client.id, id)
+        queue.enqueue(event, targets)
+    }
+
+    receive(owner: Weak<Scene>, action: Text, client_id: U64, id: U64, x: I32, y: I32, width: I32, height: I32, detail: Text, view: FrameView) {
+        if action == "connect" {
+            peer = Client { id: client_id status: Atomic.new(true) listeners: listeners.weak }
+            clients[client_id] = peer.clone()
+            emit(Event { kind: Connected client: peer })
+            return
+        }
+        if action == "disconnect" {
+            peer = clients[client_id].clone()
+            peer.status.store(false)
+            clients.remove(client_id)
+            emit(Event { kind: Disconnected client: peer })
+            return
+        }
+        if action == "create" {
+            peer = clients[client_id].clone()
+            surface = ServerSurface { id: id client: peer.clone() life: Mutex.new(SurfaceLife {}) scene: owner }
+            surfaces[id] = surface.clone()
+            pending[id] = []
+            buffer_damage[id] = []
+            emit(Event { kind: Created client: peer surface: Some(surface) })
+            return
+        }
+        if action == "region" {
+            if detail == "input" {
+                inputs[id] = Region { infinite: x != 0 }
+            } else {
+                opaque[id] = Region {}
+            }
+            return
+        }
+        if action == "add" or action == "subtract" {
+            step = RegionStep { area: gm.rect<I32>(x, y, width, height) add: action == "add" }
+            if detail == "input" {
+                inputs[id].steps.append(step)
+            } else {
+                opaque[id].steps.append(step)
+            }
+            return
+        }
+        if action == "buffer_damage" {
+            buffer_damage[id].append(gm.rect<I32>(x, y, width, height))
+            return
+        }
+        if action == "damage" {
+            pending[id].append(gm.rect<I32>(x, y, width, height))
+            return
+        }
+        surface = surfaces[id].clone()
+        life = surface.life.load
+        if action == "cursor" {
+            life.current.role = Cursor
+            surface.life.store(life)
+            emit(Event { kind: CursorChanged client: surface.client.clone() hotspot: gm.Point { x: x y: y } state: surface.state surface: Some(surface) })
+            return
+        }
+        if action == "hide_cursor" {
+            emit(Event { kind: CursorChanged client: surface.client.clone() })
+            return
+        }
+        if action == "pixels" or action == "detach" {
+            value = cached.get(id).value_or(life.current.clone())
+            if action == "pixels" {
+                value.image = Some(Image { width: x height: y alpha: width == 1 pixels: hw_copy(view) })
+            } else {
+                value.image = None
+            }
+            staged[id] = value
+            return
+        }
+        if action == "position" or action == "stack" or action == "unparent" {
+            if action == "position" {
+                life.current.role = Child
+                life.current.parent_id = client_id
+                life.current.position = gm.Point { x: x y: y }
+            } else if action == "stack" {
+                life.current.sibling_id = client_id
+                life.current.above = x != 0
+            } else {
+                life.current.role = Plain
+                life.current.parent_id = 0
+                life.current.sibling_id = 0
+                cached.remove(id)
+            }
+            if cached.contains(id) {
+                cached[id].role = life.current.role
+                cached[id].position = life.current.position
+                cached[id].parent_id = life.current.parent_id
+                cached[id].sibling_id = life.current.sibling_id
+                cached[id].above = life.current.above
+            }
+            surface.life.store(life)
+            return
+        }
+        if action == "request" {
+            emit(Event { kind: WindowRequest client: surface.client.clone() request: detail argument: x state: surface.state surface: Some(surface) })
+            return
+        }
+        if action != "commit" and action != "destroy" and action != "cache" and action != "apply" {
+            if action == "title" {
+                life.current.title = detail
+            } else if action == "app" {
+                life.current.app_id = detail
+            } else if action == "window" {
+                life.current.role = Toplevel
+            } else if action == "popup" {
+                life.current.role = Popup
+                life.current.position = gm.Point { x: x y: y }
+            } else if action == "panel" {
+                life.current.role = LayerSurface
+                life.current.title = detail
+                life.current.layer = x
+            } else if action == "layer" {
+                life.current.layer = width
+                life.current.exclusive_edge = height
+                life.current.anchors = x
+                life.current.exclusive_zone = y
+            } else if action == "keyboard" {
+                life.current.keyboard_mode = x
+            } else if action == "margin" {
+                life.current.margins = [x y width height]
+            }
+            surface.life.store(life)
+            return
+        }
+        kind: EventKind = Committed
+        if action == "destroy" {
+            life.destroyed = true
+            surfaces.remove(id)
+            pending.remove(id)
+            buffer_damage.remove(id)
+            cached.remove(id)
+            staged.remove(id)
+            kind = Destroyed
+        } else if action == "apply" {
+            life.current = cached[id].clone()
+            cached.remove(id)
+        } else {
+            if staged.contains(id) {
+                life.current.image = staged[id].image.clone()
+                staged.remove(id)
+            } else if cached.contains(id) {
+                life.current = cached[id].clone()
+            }
+            if inputs.contains(id) {
+                life.current.input_region = inputs[id].clone()
+            }
+            if opaque.contains(id) {
+                life.current.opaque_region = opaque[id].clone()
+            }
+            life.current.revision++
+            life.current.scale = x
+            life.current.transform = y
+            life.current.offset = gm.Point { x: width y: height }
+            life.current.buffer_damage = buffer_damage[id].clone()
+            life.current.damage = pending[id].clone()
+            pending[id] = []
+            buffer_damage[id] = []
+        }
+        if action != "apply" {
+            inputs.remove(id)
+            opaque.remove(id)
+        }
+        if action == "cache" {
+            cached[id] = life.current.clone()
+            return
+        }
+        surface.life.store(life)
+        emit(Event { kind: kind client: surface.client.clone() state: surface.state surface: Some(surface) })
+    }
+}

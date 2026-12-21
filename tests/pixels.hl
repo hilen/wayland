@@ -1,0 +1,69 @@
+test pixel_roundtrip {
+    name = "hilen-pixels"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    buffer = display.buffer(2, 2, true)?
+    buffer.write([1 2 3 4])?
+    surface.present(buffer)?
+    expect(buffer.busy)
+    buffer.write([5 6 7 8]) {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("in use"))
+        }
+    }
+    pump(host, display)?
+    expect(not buffer.busy)
+    compositor = host.compositor.clone()
+    connected = compositor.next?
+    created = compositor.next?
+    original = compositor.next?
+    buffer.write([5 6 7 8])?
+    surface.present(buffer)?
+    pump(host, display)?
+    latest = compositor.next?
+    expect(original.event.state.image?.pixels[2] == 3)
+    expect(latest.event.state.image?.pixels[2] == 7)
+    surface.unmap()
+    pump(host, display)?
+    detached = compositor.next?
+    detached.event.state.image {
+        Some(image) {
+            expect(false)
+        }
+        None {}
+    }
+}
+
+test frame_regions {
+    name = "hilen-frame"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    region = wayland.Region {}
+    region.add(gm.rect<I32>(0, 0, 100, 100))
+    display.set_opaque_region(surface, region)?
+    region.subtract(gm.rect<I32>(10, 10, 5, 5))
+    display.set_input_region(surface, region)?
+    frame = surface.frame?
+    pump(host, display)?
+    expect(not frame.done)
+    queue = host.compositor.clone()
+    peer = queue.next?
+    pending = queue.next?.event.surface?
+    expect(pending.state.input_region.infinite)
+    surface.commit()
+    pump(host, display)?
+    expect(frame.done)
+    committed = queue.next?.event.state
+    expect(committed.opaque_region.contains(gm.Point { x: 12 y: 12 }))
+    expect(not committed.input_region.contains(gm.Point { x: 12 y: 12 }))
+    expect(committed.input_region.contains(gm.Point { x: 20 y: 20 }))
+}

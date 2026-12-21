@@ -1,0 +1,79 @@
+test request_failures {
+    name = "hilen-validation"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name.clone()))?
+    expect(not display.wait(0)?)
+    host.poll(200)?
+    pump(host, display)?
+    other = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, other)?
+    buffer = display.buffer(1, 1, true)?
+    buffer.write([1 2]) {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("pixel count"))
+        }
+    }
+    foreign = other.bind_surface?
+    foreign.present(buffer) {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("another display"))
+        }
+    }
+    expect(not buffer.busy)
+    display.buffer(2147483647, 2, true) {
+        Ok(value) {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("size"))
+        }
+    }
+    display.panel(wayland.Panel { name: "broken" }) {
+        Ok(value) {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("anchors"))
+        }
+    }
+    local = display.bind_surface?
+    local.set_scale(2)?
+    local.present_with_release(buffer) {
+        Ok(ticket) {
+            expect(false)
+        }
+        Err(reason) {
+            expect(not buffer.busy)
+        }
+    }
+    pump(host, display)?
+    window = display.window("Test", "window")?
+    window.present(buffer) {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("configuration"))
+        }
+    }
+    pump(host, display)?
+    window.present(buffer)?
+    pump(host, display)?
+    expect(not buffer.busy)
+    host.drop()
+    display.wait(500) {
+        Ok(value) {
+            expect(false)
+        }
+        Err(reason) {
+            expect(not reason.is_empty)
+        }
+    }
+}

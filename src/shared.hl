@@ -1,0 +1,29 @@
+Global {
+    name: U32
+    interface: Text
+    version: U32
+}
+
+Global {
+    negotiate(supported: U32) -> Result<U32> {
+        if supported == 0 or version == 0 {
+            return Err("protocol versions start at 1")
+        }
+        if supported < version {
+            return Ok(supported)
+        }
+        Ok(version)
+    }
+}
+
+Output {
+    name: U32 = 0
+    label: Text = ""
+    description: Text = ""
+    bounds: gm.Rect<I32>
+    scale: I32 = 1
+}
+
+Output {
+    contains(point: gm.Point<I32>) = bounds.contains(point.x, point.y)
+}

@@ -1,0 +1,272 @@
+#pragma once
+
+typedef struct HwSource {
+    HwHost *host;
+    char *mime;
+    bool used, actions_set;
+    uint32_t actions;
+} HwSource;
+
+typedef struct HwOffer {
+    struct wl_resource *source;
+    struct wl_listener gone;
+    HwHost *host;
+    bool drag, accepted, dropped, finished, revoked;
+    uint32_t action;
+    struct wl_list link;
+} HwOffer;
+
+static void hw_source_lost(struct wl_listener *listener, void *data) {
+    HwOffer *offer = wl_container_of(listener, offer, gone);
+    wl_list_remove(&listener->link);
+    offer->source = NULL;
+}
+
+static void hw_offer_free(struct wl_resource *r) {
+    HwOffer *offer = wl_resource_get_user_data(r);
+    if (offer->source) wl_list_remove(&offer->gone.link);
+    wl_list_remove(&offer->link);
+    free(offer);
+}
+
+static bool hw_offer_valid(struct wl_resource *r, HwOffer *offer, const char *mime) {
+    if (!offer->source || offer->revoked || offer->finished) return false;
+    HwHost *h = offer->host;
+    if (!offer->drag && (h->selection != offer->source || !hw_recipient(r, hw_find(h->display, h->focus)))) return false;
+    HwSource *source = wl_resource_get_user_data(offer->source);
+    return source->mime && mime && !strcmp(mime, source->mime);
+}
+
+static void hw_accept(struct wl_client *c, struct wl_resource *r, uint32_t serial, const char *mime) {
+    HwOffer *offer = wl_resource_get_user_data(r);
+    offer->accepted = hw_offer_valid(r, offer, mime);
+    if (offer->source && !offer->revoked) wl_data_source_send_target(offer->source, offer->accepted ? mime : NULL);
+}
+
+static void hw_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int fd) {
+    HwOffer *offer = wl_resource_get_user_data(r);
+    if (hw_offer_valid(r, offer, mime)) wl_data_source_send_send(offer->source, mime, fd);
+    close(fd);
+}
+
+static void hw_offer_actions(struct wl_client *c, struct wl_resource *r, uint32_t actions, uint32_t preferred) {
+    HwOffer *offer = wl_resource_get_user_data(r);
+    if (!offer->source || offer->revoked || !offer->drag) return;
+    if (actions > 7 || (preferred && ((preferred & (preferred - 1)) || !(actions & preferred)))) {
+        wl_resource_post_error(r, WL_DATA_OFFER_ERROR_INVALID_ACTION, "invalid drag actions");
+        return;
+    }
+    HwSource *src = wl_resource_get_user_data(offer->source);
+    uint32_t common = actions & src->actions;
+    offer->action = common & preferred ? preferred : common & (0u - common);
+    wl_data_offer_send_action(r, offer->action);
+    if (wl_resource_get_version(offer->source) >= 3) wl_data_source_send_action(offer->source, offer->action);
+}
+
+static void hw_finish_offer(struct wl_client *c, struct wl_resource *r) {
+    HwOffer *offer = wl_resource_get_user_data(r);
+    if (!offer->drag || offer->finished || !offer->dropped || !offer->accepted || !offer->action) {
+        wl_resource_post_error(r, WL_DATA_OFFER_ERROR_INVALID_FINISH, "inactive drop");
+        return;
+    }
+    offer->finished = true;
+    if (offer->source && wl_resource_get_version(offer->source) >= 3)
+        wl_data_source_send_dnd_finished(offer->source);
+}
+
+static const struct wl_data_offer_interface hw_offer_impl = {
+    .accept = hw_accept, .receive = hw_receive, .destroy = hw_destroy,
+    .set_actions = hw_offer_actions, .finish = hw_finish_offer
+};
+
+static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resource *source, bool drag) {
+    if (!source) return NULL;
+    HwSource *src = wl_resource_get_user_data(source);
+    if (!src->mime) return NULL;
+    HwOffer *offer = calloc(1, sizeof *offer);
+    if (!offer) {
+        wl_resource_post_no_memory(device);
+        return NULL;
+    }
+    struct wl_resource *r = hw_versioned(wl_resource_get_version(device), wl_resource_get_client(device), &wl_data_offer_interface, 0,
+                                      &hw_offer_impl, offer, hw_offer_free);
+    if (!r) {
+        free(offer);
+        return NULL;
+    }
+    wl_list_insert(&src->host->offers, &offer->link);
+    offer->source = source;
+    if (drag && wl_resource_get_version(device) < 3) offer->action = src->actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+    offer->host = src->host;
+    offer->drag = drag;
+    offer->gone.notify = hw_source_lost;
+    wl_resource_add_destroy_listener(source, &offer->gone);
+    wl_data_device_send_data_offer(device, r);
+    wl_data_offer_send_offer(r, src->mime);
+    if (drag && wl_resource_get_version(device) >= 3) wl_data_offer_send_source_actions(r, src->actions);
+    return r;
+}
+
+static void hw_select_for(HwHost *h, struct wl_resource *device) {
+    if (hw_recipient(device, hw_find(h->display, h->focus)))
+        wl_data_device_send_selection(device, hw_offer(device, h->selection, false));
+}
+
+static void hw_selection_changed(HwHost *h) {
+    struct wl_resource *r;
+    wl_resource_for_each(r, &h->devices) hw_select_for(h, r);
+}
+
+static void hw_source_free(struct wl_resource *r) {
+    HwSource *src = wl_resource_get_user_data(r);
+    HwHost *h = src->host;
+    if (h->selection == r) {
+        h->selection = NULL;
+        hw_selection_changed(h);
+    }
+    if (h->drag == r) {
+        struct wl_resource *device;
+        HwSurface *target = hw_find(h->display, h->drag_target);
+        wl_resource_for_each(device, &h->devices) {
+            if (hw_recipient(device, target)) wl_data_device_send_leave(device);
+        }
+        h->drag = NULL;
+        h->drag_target = 0;
+    }
+    free(src->mime);
+    free(src);
+}
+
+static void hw_advertise(struct wl_client *c, struct wl_resource *r, const char *mime) {
+    HwSource *src = wl_resource_get_user_data(r);
+    if (!src->used && (!src->mime || !strcmp(mime, "text/plain;charset=utf-8"))) {
+        free(src->mime);
+        src->mime = strdup(mime);
+        if (!src->mime) wl_client_post_no_memory(c);
+    }
+}
+
+static void hw_source_actions(struct wl_client *c, struct wl_resource *r, uint32_t actions) {
+    HwSource *src = wl_resource_get_user_data(r);
+    if (src->used || src->actions_set || actions > 7) {
+        wl_resource_post_error(r, WL_DATA_SOURCE_ERROR_INVALID_ACTION_MASK, "invalid drag actions");
+        return;
+    }
+    src->actions_set = true;
+    src->actions = actions;
+}
+static const struct wl_data_source_interface hw_source_impl = {
+    .offer = hw_advertise, .destroy = hw_destroy, .set_actions = hw_source_actions
+};
+
+static void hw_make_source(struct wl_client *c, struct wl_resource *manager, uint32_t id) {
+    HwSource *src = calloc(1, sizeof *src);
+    if (!src) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    src->host = wl_resource_get_user_data(manager);
+    src->actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+    if (!hw_versioned(wl_resource_get_version(manager), c, &wl_data_source_interface, id, &hw_source_impl, src, hw_source_free)) free(src);
+}
+
+static void hw_set_selection(struct wl_client *c, struct wl_resource *device, struct wl_resource *source, uint32_t serial) {
+    HwHost *h = wl_resource_get_user_data(device);
+    if (!hw_recipient(device, hw_find(h->display, h->focus)) ||
+        (int32_t)(serial - h->enter) < 0 || (int32_t)(serial - wl_display_get_serial(h->display)) > 0) return;
+    if (source) {
+        HwSource *src = wl_resource_get_user_data(source);
+        if (src->used || !src->mime) return;
+        src->used = true;
+    }
+    if (h->selection) wl_data_source_send_cancelled(h->selection);
+    h->selection = source;
+    hw_selection_changed(h);
+}
+
+static void hw_start_drag(struct wl_client *c, struct wl_resource *device, struct wl_resource *source,
+                          struct wl_resource *origin, struct wl_resource *icon, uint32_t serial) {
+    HwHost *h = wl_resource_get_user_data(device);
+    HwSurface *s = hw_find(h->display, h->focus);
+    if (!source) return;
+    HwSource *src = wl_resource_get_user_data(source);
+    if (!s || s->resource != origin || !h->button_serial || serial != h->button_serial ||
+        h->drag || src->used || !src->mime) {
+        wl_data_source_send_cancelled(source);
+        return;
+    }
+    src->used = true;
+    h->drag = source;
+    h->drag_target = 0;
+    hw_metadata(s, "request", "drag", 0, 0);
+}
+
+static const struct wl_data_device_interface hw_data_impl = {
+    .start_drag = hw_start_drag, .set_selection = hw_set_selection, .release = hw_destroy
+};
+
+static void hw_data_device(struct wl_client *c, struct wl_resource *manager, uint32_t id, struct wl_resource *seat) {
+    HwHost *h = wl_resource_get_user_data(manager);
+    struct wl_resource *r = hw_versioned(wl_resource_get_version(manager), c, &wl_data_device_interface, id, &hw_data_impl, h, hw_device_gone);
+    if (!r) return;
+    wl_list_insert(&h->devices, wl_resource_get_link(r));
+    hw_select_for(h, r);
+}
+
+static const struct wl_data_device_manager_interface hw_manager_impl = {
+    .create_data_source = hw_make_source, .get_data_device = hw_data_device, .release = hw_destroy
+};
+static void hw_manager_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    hw_versioned(version, c, &wl_data_device_manager_interface, id, &hw_manager_impl, data, NULL);
+}
+static bool hw_manager(struct wl_display *d) {
+    return wl_global_create(d, &wl_data_device_manager_interface, 4, hw_host(d), hw_manager_bind) != NULL;
+}
+
+static bool hw_drag_to(struct wl_display *d, uint64_t id, uint32_t time, int32_t x, int32_t y) {
+    HwHost *h = hw_host(d);
+    HwSurface *to = hw_find(d, id), *old = hw_find(d, h->drag_target);
+    if (!h->drag || !to) return false;
+    struct wl_resource *device;
+    if (old != to) {
+        HwOffer *offer;
+        wl_list_for_each(offer, &h->offers, link)
+            if (offer->source == h->drag && offer->drag) offer->revoked = true;
+    }
+    bool sent = false;
+    wl_resource_for_each(device, &h->devices) {
+        if (old != to && hw_recipient(device, old)) wl_data_device_send_leave(device);
+        if (!hw_recipient(device, to)) continue;
+        sent = true;
+        if (old == to) wl_data_device_send_motion(device, time, x, y);
+        else wl_data_device_send_enter(device, wl_display_next_serial(d), to->resource, x, y,
+                                       hw_offer(device, h->drag, true));
+    }
+    h->drag_target = sent ? id : 0;
+    return sent;
+}
+
+static bool hw_end_drag(struct wl_display *d, bool drop) {
+    HwHost *h = hw_host(d);
+    if (!h->drag) return false;
+    HwSurface *target = hw_find(d, h->drag_target);
+    HwOffer *offer;
+    bool accepted = false;
+    wl_list_for_each(offer, &h->offers, link) {
+        if (offer->source != h->drag || !offer->drag || offer->revoked) continue;
+        offer->dropped = drop && target && offer->accepted && offer->action;
+        offer->revoked = !offer->dropped;
+        accepted |= offer->dropped;
+    }
+    if (accepted && wl_resource_get_version(h->drag) >= 3) wl_data_source_send_dnd_drop_performed(h->drag);
+    struct wl_resource *device;
+    wl_resource_for_each(device, &h->devices) {
+        if (!hw_recipient(device, target)) continue;
+        if (accepted) wl_data_device_send_drop(device);
+        wl_data_device_send_leave(device);
+    }
+    if (!accepted) wl_data_source_send_cancelled(h->drag);
+    h->drag_target = 0;
+    h->drag = NULL;
+    return !drop || accepted;
+}

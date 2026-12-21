@@ -1,0 +1,157 @@
+InputKind {
+    PointerEntered
+    PointerLeft
+    PointerMoved
+    Button
+    Scroll
+    Focused
+    Blurred
+    Key
+    Modifiers
+    TouchDown
+    TouchMotion
+    TouchUp
+    TouchCancel
+    RepeatInfo
+    KeymapError
+    PointerWarped
+    ScrollSource
+    ScrollStop
+    ScrollSteps
+    Wheel120
+    ScrollDirection
+    TouchShape
+    TouchOrientation
+    EndFrame
+    TextEntered
+    TextLeft
+    Preedit
+    InsertText
+    DeleteText
+    TextDone
+    TextAction
+    Language
+    PreeditHint
+}
+
+InputEvent {
+    frame: I64 = 0
+    kind: InputKind
+    surface_id: U32
+    serial: U32
+    time: U32
+    point: gm.Point
+    code: U32
+    value: I32
+    text: Text
+}
+
+InputEvent {
+    pressed = value == 1 or repeated
+
+    repeated = kind == Key and value == 2
+}
+
+InputQueue {
+    frame: I64 = 0
+    incoming: [InputEvent] = []
+    outgoing: [InputEvent] = []
+}
+
+InputQueue {
+    push(item: InputEvent) {
+        if item.kind == EndFrame {
+            frame++
+            return
+        }
+        item.frame = frame
+        incoming.append(item)
+    }
+
+    next -> InputEvent? {
+        if outgoing.is_empty {
+            outgoing = incoming.reversed
+            incoming = []
+        }
+        outgoing.pop
+    }
+}
+
+Input {
+    device: NativeInput
+    events: Heap<InputQueue>
+}
+
+Input {
+    next = events.next
+
+    cursor(surface: Surface, hotspot: gm.Point<I32>) -> Result {
+        if not hw_cursor(device, surface.handle, hotspot.x, hotspot.y) {
+            return Err("cursor needs pointer focus on this display")
+        }
+        Ok
+    }
+
+    hide_cursor -> Result {
+        if not hw_hide(device) {
+            return Err("cursor needs pointer focus")
+        }
+        Ok
+    }
+}
+
+Surface {
+    id = hw_id(handle)
+}
+
+Display {
+    input -> Result<Input> {
+        for item in catalog.entries {
+            if item.interface != "wl_seat" {
+                continue
+            }
+            version = item.negotiate(11)?
+            device = hw_input(registry, item.name, version) else {
+                return Err("cannot bind the seat")
+            }
+            events = Heap.new(InputQueue {})
+            inbox = events.weak
+            types: [InputKind] = [PointerEntered PointerLeft PointerMoved Button Scroll Focused Blurred Key Modifiers TouchDown TouchMotion TouchUp TouchCancel RepeatInfo KeymapError PointerWarped ScrollSource ScrollStop ScrollSteps Wheel120 ScrollDirection TouchShape TouchOrientation EndFrame TextEntered TextLeft Preedit InsertText DeleteText TextDone TextAction Language PreeditHint]
+            handler: (U32, U32, U32, U32, I32, I32, U32, I32, Text) -> Void = fn(kind: U32, id: U32, serial: U32, time: U32, x: I32, y: I32, code: U32, value: I32, text: Text) {
+                queue = inbox.clone()
+                position: gm.Point = gm.Point { x: F32(x) / 256 y: F32(y) / 256 }
+                if queue.alive {
+                    queue.push(InputEvent { kind: types[I64(kind)] surface_id: id serial: serial time: time point: position code: code value: value text: text })
+                }
+            }
+            if not hw_watch(device, handler) {
+                return Err("cannot listen for input")
+            }
+            return Ok(Input { device: device events: events })
+        }
+        Err("display has no seat")
+    }
+}
+
+TextInput {
+    editor: NativeEditor
+}
+
+TextInput {
+    enable(enabled: Bool) -> Result {
+        if not hw_edit_enable(editor, enabled) {
+            return Err("text input needs a focused surface")
+        }
+        Ok
+    }
+}
+
+Display {
+    text_input(input: Input) -> Result<TextInput> {
+        protocol = advertised("zwp_text_input_manager_v3")?
+        hw_editor(input.device, registry, protocol.name, protocol.negotiate(2)?) {
+            Some(editor) Ok(TextInput { editor: editor })
+            None Err("cannot open text input")
+        }
+    }
+}

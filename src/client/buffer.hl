@@ -1,0 +1,68 @@
+Image {
+    width: I32
+    height: I32
+    alpha: Bool
+    pixels: [U32]
+}
+
+Buffer {
+    storage: PixelStorage
+}
+
+Buffer {
+    busy = hw_busy(storage)
+
+    write(pixels: [U32]) -> Result {
+        if busy {
+            return Err("buffer is still in use")
+        }
+        if not hw_write(storage, pixels) {
+            return Err("pixel count does not match the buffer dimensions")
+        }
+        Ok
+    }
+}
+
+Display {
+    advertised(interface: Text) -> Result<Global> {
+        for item in catalog.entries {
+            if item.interface == interface {
+                return Ok(item.clone())
+            }
+        }
+        Err("display does not advertise {interface}")
+    }
+
+    global_name(interface: Text, minimum: U32) -> Result<U32> {
+        for item in catalog.entries {
+            if item.interface == interface and item.version >= minimum {
+                return Ok(item.name)
+            }
+        }
+        Err("display does not advertise {interface} version {minimum}")
+    }
+
+    buffer(width: I32, height: I32, alpha: Bool) -> Result<Buffer> {
+        if width <= 0 or height <= 0 or I64(width) * I64(height) > 536870911 {
+            return Err("invalid shared memory buffer size")
+        }
+        item = advertised("wl_shm")?
+        hw_buffer(factory, item.name, item.negotiate(3)?, width, height, alpha) {
+            Some(storage) Ok(Buffer { storage: storage })
+            None Err("cannot allocate a shared memory buffer")
+        }
+    }
+}
+
+Surface {
+    present(buffer: Buffer) -> Result {
+        if not hw_present(handle, buffer.storage) {
+            return Err("buffer is busy, has incompatible dimensions or belongs to another display")
+        }
+        Ok
+    }
+
+    unmap {
+        hw_unmap(handle)
+    }
+}

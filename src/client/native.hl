@@ -1,0 +1,245 @@
+import C "wayland-client" <wayland-client.h> {
+    Connection {
+        type: struct wl_display
+        ownership: owned
+        drop: wl_display_disconnect
+    }
+    Registry {
+        type: struct wl_registry
+        ownership: owned
+        drop: wl_registry_destroy
+    }
+    Interface<T> = opaque wl_interface
+    Factory {
+        type: struct HwFactory
+        ownership: owned
+        drop: hw_factory_free
+    }
+    hw_factory(registry: Registry) -> Factory? {
+        lifetime: registry
+    }
+    NativeSurface {
+        type: struct wl_surface
+        ownership: owned
+        drop: hw_surface_free
+    }
+    wl_registry_bind<T>(registry: Registry, name: U32, interface: &Interface<T>, version: U32) -> T? {
+        lifetime: registry
+    }
+    hw_surface_new(factory: Factory, name: U32, version: U32) -> NativeSurface? {
+        lifetime: factory
+    }
+    wl_surface_damage(surface: NativeSurface, x: I32, y: I32, width: I32, height: I32)
+    wl_surface_commit(surface: NativeSurface)
+    RegistryListener = struct wl_registry_listener {
+        global: (Registry, U32, Text, U32) -> Void
+        global_remove: (Registry, U32) -> Void
+    }
+    wl_display_connect(name: Text?) -> Connection?
+    wl_display_get_registry(display: Connection) -> Registry? {
+        lifetime: display
+    }
+    wl_registry_add_listener(registry: Registry, listener: &RegistryListener) -> I32 {
+        lifetime: registry
+        context: data
+    }
+    wl_display_roundtrip(display: Connection) -> I32
+    wl_display_flush(display: Connection) -> I32
+    wl_display_dispatch(display: Connection) -> I32
+    Callback {
+        type: struct wl_callback
+        ownership: owned
+        drop: wl_callback_destroy
+    }
+    CallbackListener = struct wl_callback_listener {
+        done: (Callback, U32) -> Void
+    }
+    wl_display_sync(display: Connection) -> Callback? {
+        lifetime: display
+    }
+    wl_callback_add_listener(callback: Callback, listener: &CallbackListener) -> I32 {
+        lifetime: callback
+        context: data
+    }
+    NativeOutput {
+        type: struct wl_output
+        ownership: owned
+        drop: hw_release_output
+    }
+    wl_output_interface: Interface<NativeOutput>
+    OutputListener = struct wl_output_listener {
+        geometry: (NativeOutput, I32, I32, I32, I32, I32, Text, Text, I32) -> Void
+        mode: (NativeOutput, U32, I32, I32, I32) -> Void
+        done: (NativeOutput) -> Void
+        scale: (NativeOutput, I32) -> Void
+        name: (NativeOutput, Text) -> Void
+        description: (NativeOutput, Text) -> Void
+    }
+    wl_output_add_listener(output: NativeOutput, listener: &OutputListener) -> I32 {
+        lifetime: output
+        context: data
+    }
+}
+
+import C <hw_pixels.h> {
+    PixelStorage {
+        type: struct HwBuffer
+        ownership: owned
+        drop: hw_free_buffer
+    }
+    hw_buffer(factory: Factory, name: U32, version: U32, width: I32, height: I32, alpha: Bool) -> PixelStorage? {
+        lifetime: factory
+    }
+    hw_wait(display: Connection, timeout: I32) -> I32
+    hw_display_error(display: Connection) -> CText
+    hw_preferred_scale(surface: NativeSurface) -> I32
+    hw_preferred_transform(surface: NativeSurface) -> I32
+    wl_surface_offset(surface: NativeSurface, x: I32, y: I32)
+    hw_present_release(surface: NativeSurface, buffer: PixelStorage) -> Callback? {
+        lifetime: surface
+    }
+    hw_busy(storage: PixelStorage) -> Bool
+    hw_write(storage: PixelStorage, pixels: [U32]) -> Bool
+    hw_present(surface: NativeSurface, storage: PixelStorage) -> Bool
+    hw_unmap(surface: NativeSurface)
+}
+
+import C <wayland-client.h> {
+    WindowRole {
+        type: struct HwWindow
+        ownership: owned
+        drop: hw_window_free
+    }
+    hw_window(surface: NativeSurface, registry: Registry, name: U32, version: U32, title: Text, app: Text) -> WindowRole? {
+        lifetime: surface
+    }
+    hw_panel(surface: NativeSurface, registry: Registry, name: U32, version: U32, title: Text, layer: U32, anchors: U32, width: I32, height: I32, zone: I32, output: U32, keyboard: U32, margin: I32, edge: U32) -> WindowRole? {
+        lifetime: surface
+    }
+    hw_popup_window(surface: NativeSurface, registry: Registry, name: U32, version: U32, parent: WindowRole, x: I32, y: I32, width: I32, height: I32) -> WindowRole? {
+        lifetime: surface
+    }
+    hw_popup_x(role: WindowRole) -> I32
+    hw_popup_y(role: WindowRole) -> I32
+    hw_role_version(role: WindowRole) -> U32
+    hw_bound_width(role: WindowRole) -> I32
+    hw_bound_height(role: WindowRole) -> I32
+    hw_capability_bits(role: WindowRole) -> U32
+    hw_constrained(role: WindowRole) -> U32
+    hw_suspended(role: WindowRole) -> Bool
+    hw_reposition_token(role: WindowRole) -> U32
+    hw_reposition(role: WindowRole, x: I32, y: I32, width: I32, height: I32, token: U32) -> Bool
+    hw_set_layer(role: WindowRole, layer: U32) -> Bool
+    hw_ready(role: WindowRole) -> Bool
+    hw_closed(role: WindowRole) -> Bool
+    hw_width(role: WindowRole) -> I32
+    hw_height(role: WindowRole) -> I32
+    hw_set_title(role: WindowRole, title: Text) -> Bool
+}
+
+import C <hw_input.h> <hw_data_client.h> {
+    NativeInput {
+        type: struct HwInput
+        ownership: owned
+        drop: hw_input_free
+    }
+    hw_id(surface: NativeSurface) -> U32
+    hw_input(registry: Registry, name: U32, version: U32) -> NativeInput? {
+        lifetime: registry
+    }
+    hw_watch(device: NativeInput, handler: (U32, U32, U32, U32, I32, I32, U32, I32, Text) -> Void) -> Bool {
+        lifetime: device
+        context: data
+    }
+    hw_cursor(device: NativeInput, surface: NativeSurface, x: I32, y: I32) -> Bool
+    hw_hide(device: NativeInput) -> Bool
+}
+
+import C <wayland-client.h> {
+    NativeExchange {
+        type: struct HwExchange
+        ownership: owned
+        drop: hw_exchange_free
+    }
+    NativeRead {
+        type: struct HwRead
+        ownership: owned
+        drop: hw_read_free
+    }
+    hw_maximized(role: WindowRole) -> Bool
+    hw_full(role: WindowRole) -> Bool
+    hw_active(role: WindowRole) -> Bool
+    hw_action(role: WindowRole, action: U32) -> Bool
+    hw_interactive(role: WindowRole, input: NativeInput, surface: NativeSurface, edges: U32) -> Bool
+    hw_exchange(input: NativeInput, registry: Registry, name: U32, version: U32) -> NativeExchange? {
+        lifetime: input
+    }
+    hw_copy_data(exchange: NativeExchange, mime: Text, data: [U8]) -> Bool
+    hw_clear_data(exchange: NativeExchange) -> Bool
+    hw_drag_data(exchange: NativeExchange, surface: NativeSurface, mime: Text, data: [U8]) -> Bool
+    hw_progress(exchange: NativeExchange) -> Bool
+    hw_offer_type(exchange: NativeExchange, drag: Bool) -> CText
+    hw_drag_finished(exchange: NativeExchange) -> Bool
+    hw_drag_cancelled(exchange: NativeExchange) -> Bool
+    hw_dropped(exchange: NativeExchange) -> Bool
+    hw_drag_target(exchange: NativeExchange) -> U32
+    hw_drag_x(exchange: NativeExchange) -> I32
+    hw_drag_y(exchange: NativeExchange) -> I32
+    hw_read_data(exchange: NativeExchange, drag: Bool) -> NativeRead?
+    hw_read_status(reader: NativeRead) -> I32
+    hw_read_bytes(reader: NativeRead) -> [U8] {
+        length: count
+        ownership: borrowed
+    }
+}
+
+import C <wayland-client.h> {
+    NativeRegion {
+        type: struct wl_region
+        ownership: owned
+        drop: wl_region_destroy
+    }
+    hw_region_new(factory: Factory, name: U32, version: U32) -> NativeRegion? {
+        lifetime: factory
+    }
+    wl_region_add(region: NativeRegion, x: I32, y: I32, width: I32, height: I32)
+    wl_region_subtract(region: NativeRegion, x: I32, y: I32, width: I32, height: I32)
+    hw_apply_region(surface: NativeSurface, region: NativeRegion, input: Bool) -> Bool
+    hw_reset_region(surface: NativeSurface, input: Bool)
+    wl_surface_frame(surface: NativeSurface) -> Callback? {
+        lifetime: surface
+    }
+}
+
+import C <wayland-client.h> {
+    wl_surface_get_version(surface: NativeSurface) -> U32
+    hw_scale(surface: NativeSurface, scale: I32)
+    wl_surface_set_buffer_transform(surface: NativeSurface, transform: I32)
+    wl_surface_damage_buffer(surface: NativeSurface, x: I32, y: I32, width: I32, height: I32)
+}
+
+import C <wayland-client.h> {
+    NativeChild {
+        type: struct wl_subsurface
+        ownership: owned
+        drop: wl_subsurface_destroy
+    }
+    hw_child(surface: NativeSurface, parent: NativeSurface, registry: Registry, name: U32) -> NativeChild? {
+        lifetime: surface
+    }
+    wl_subsurface_set_position(child: NativeChild, x: I32, y: I32)
+    wl_subsurface_set_sync(child: NativeChild)
+    wl_subsurface_set_desync(child: NativeChild)
+}
+
+import C <wayland-client.h> {
+    NativeEditor {
+        type: struct HwEditor
+        ownership: owned
+        drop: hw_editor_free
+    }
+    hw_editor(input: NativeInput, registry: Registry, name: U32, version: U32) -> NativeEditor? {
+        lifetime: input
+    }
+    hw_edit_enable(editor: NativeEditor, enabled: Bool) -> Bool
+}

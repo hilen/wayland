@@ -1,0 +1,57 @@
+import std.file
+
+exchange(host: wayland.Server, display: wayland.Display) -> Result {
+    pending = display.sync?
+    expect(not pending.done)
+    host.dispatch(500)?
+    host.dispatch(500)?
+    display.dispatch?
+    expect(pending.done)
+    Ok
+}
+
+test output_geometry {
+    monitor = wayland.Output { bounds: gm.rect<I32>(-800, 0, 800, 600) }
+    expect(monitor.contains(gm.Point { x: -1 y: 12 }))
+    expect(not monitor.contains(gm.Point { x: 0 y: 12 }))
+}
+
+client_session(host: wayland.Server, name: Text) -> Result {
+    display = wayland.client(Some(name))?
+    exchange(host, display)
+}
+
+disconnect_client(name: Text) -> Result {
+    host = wayland.server(name)?
+    client_session(host, name)?
+    host.dispatch(100)
+}
+
+disconnect_server(name: Text) -> Result<wayland.Display> {
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    exchange(host, display)?
+    Ok(display)
+}
+
+server_session(name: Text) -> Result {
+    display = disconnect_server(name)?
+    display.dispatch {
+        Ok {
+            return Err("display still connected")
+        }
+        Err(reason) {}
+    }
+    Ok
+}
+
+test private_socket {
+    before = read_folder("/proc/self/fd")?
+    for i = 0..10 {
+        name = "hilen-wayland-test-{i}"
+        disconnect_client(name.clone())?
+        server_session(name)?
+    }
+    after = read_folder("/proc/self/fd")?
+    expect(before.count == after.count)
+}

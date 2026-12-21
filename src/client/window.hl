@@ -1,0 +1,233 @@
+Window {
+    role: WindowRole
+    surface: Surface
+}
+
+Window {
+    version = hw_role_version(role)
+
+    bounds -> gm.Size<I32> = gm.Size { width: hw_bound_width(role) height: hw_bound_height(role) }
+
+    capabilities = hw_capability_bits(role)
+
+    reposition_token = hw_reposition_token(role)
+
+    ready = hw_ready(role)
+
+    closed = hw_closed(role)
+
+    size -> gm.Size<I32> = gm.Size { width: hw_width(role) height: hw_height(role) }
+
+    set_title(title: Text) -> Result {
+        if not hw_set_title(role, title) {
+            return Err("expected an open toplevel window")
+        }
+        Ok
+    }
+
+    present(buffer: Buffer) -> Result {
+        if not ready {
+            return Err("window is closed or waiting for configuration")
+        }
+        surface.present(buffer)
+    }
+}
+
+Layer {
+    Background
+    Bottom
+    Top
+    Overlay
+}
+
+Panel {
+    name: Text
+    layer: Layer = Top
+    top: Bool = true
+    bottom: Bool = false
+    left: Bool = true
+    right: Bool = true
+    width: I32 = 0
+    height: I32 = 0
+    exclusive_zone: I32 = 0
+    output: U32 = 0
+    keyboard: Bool = false
+    margin: I32 = 0
+    exclusive_edge: U32 = 0
+    on_demand: Bool = false
+}
+
+Display {
+    window(title: Text, app_id: Text) -> Result<Window> {
+        item = advertised("xdg_wm_base")?
+        surface = bind_surface?
+        hw_window(surface.handle, registry, item.name, item.negotiate(7)?, title, app_id) {
+            Some(role) Ok(Window { role: role surface: surface })
+            None Err("cannot create a toplevel window")
+        }
+    }
+
+    panel(options: Panel) -> Result<Window> {
+        protocol = advertised("zwlr_layer_shell_v1")?
+        negotiated = protocol.negotiate(5)?
+        if options.exclusive_edge != 0 and negotiated < 5 or options.on_demand and negotiated < 4 {
+            return Err("unsupported layer surface options")
+        }
+        if options.width < 0 or options.height < 0 or options.width == 0 and not (options.left and options.right) or options.height == 0 and not (options.top and options.bottom) {
+            return Err("a zero dimension needs both opposite anchors")
+        }
+        if options.output != 0 {
+            found = false
+            for item in catalog.entries {
+                if item.interface == "wl_output" and item.name == options.output and item.version >= 2 {
+                    found = true
+                }
+            }
+            if not found {
+                return Err("unknown panel output")
+            }
+        }
+        anchors: U32 = 0
+        if options.top {
+            anchors += 1
+        }
+        if options.bottom {
+            anchors += 2
+        }
+        if options.left {
+            anchors += 4
+        }
+        if options.right {
+            anchors += 8
+        }
+        edge = options.exclusive_edge
+        if edge != 0 and not (edge == 1 and options.top or edge == 2 and options.bottom or edge == 4 and options.left or edge == 8 and options.right) {
+            return Err("exclusive edge must match an anchor")
+        }
+        layer: U32 = options.layer {
+            Background 0
+            Bottom 1
+            Top 2
+            Overlay 3
+        }
+        surface = bind_surface?
+        keyboard: U32 = if options.on_demand {
+            2
+        } else if options.keyboard {
+            1
+        } else {
+            0
+        }
+        hw_panel(surface.handle, registry, protocol.name, negotiated, options.name, layer, anchors, options.width, options.height, options.exclusive_zone, options.output, keyboard, options.margin, edge) {
+            Some(role) Ok(Window { role: role surface: surface })
+            None Err("cannot create a layer surface")
+        }
+    }
+}
+
+Window {
+    position -> gm.Point<I32> = gm.Point { x: hw_popup_x(role) y: hw_popup_y(role) }
+}
+
+Display {
+    popup(parent: Window, bounds: gm.Rect<I32>) -> Result<Window> {
+        item = advertised("xdg_wm_base")?
+        surface = bind_surface?
+        hw_popup_window(surface.handle, registry, item.name, item.negotiate(7)?, parent.role, bounds.x, bounds.y, bounds.width, bounds.height) {
+            Some(role) Ok(Window { role: role surface: surface })
+            None Err("popup needs a configured parent and positive dimensions")
+        }
+    }
+}
+
+WindowState {
+    maximized: Bool = false
+    fullscreen: Bool = false
+    active: Bool = false
+    suspended: Bool = false
+    constrained: U32 = 0
+}
+
+WindowAction {
+    Maximize
+    Restore
+    Minimize
+    EnterFullscreen
+    LeaveFullscreen
+}
+
+ResizeEdge {
+    Top
+    Bottom
+    Left
+    Right
+    TopLeft
+    TopRight
+    BottomLeft
+    BottomRight
+}
+
+Window {
+    state = WindowState { maximized: hw_maximized(role) fullscreen: hw_full(role) active: hw_active(role) suspended: hw_suspended(role) constrained: hw_constrained(role) }
+
+    request(action: WindowAction) -> Result {
+        code: U32 = action {
+            Maximize 0
+            Restore 1
+            Minimize 2
+            EnterFullscreen 3
+            LeaveFullscreen 4
+        }
+        if not hw_action(role, code) {
+            return Err("expected an open toplevel window")
+        }
+        Ok
+    }
+
+    begin_move(input: Input) -> Result {
+        if not hw_interactive(role, input.device, surface.handle, 0) {
+            return Err("moving a window needs a button press")
+        }
+        Ok
+    }
+
+    begin_resize(input: Input, edge: ResizeEdge) -> Result {
+        code: U32 = edge {
+            Top 1
+            Bottom 2
+            Left 4
+            Right 8
+            TopLeft 5
+            TopRight 9
+            BottomLeft 6
+            BottomRight 10
+        }
+        if not hw_interactive(role, input.device, surface.handle, code) {
+            return Err("resizing a window needs a button press")
+        }
+        Ok
+    }
+}
+
+Window {
+    reposition(rect: gm.Rect<I32>, token: U32) -> Result {
+        if not hw_reposition(role, rect.x, rect.y, rect.width, rect.height, token) {
+            return Err("reposition needs a configured popup and positive dimensions")
+        }
+        Ok
+    }
+
+    set_layer(layer: Layer) -> Result {
+        code: U32 = layer {
+            Background 0
+            Bottom 1
+            Top 2
+            Overlay 3
+        }
+        if not hw_set_layer(role, code) {
+            return Err("changing layer needs layer shell version 2")
+        }
+        surface.commit()
+        Ok
+    }
+}

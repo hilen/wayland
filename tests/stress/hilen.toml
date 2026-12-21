@@ -1,0 +1,6 @@
+[package]
+name = "wayland_stress"
+
+[dependencies]
+wayland = { path = "../.." }
+gm = { path = "../../../gm" }

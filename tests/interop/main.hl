@@ -1,0 +1,119 @@
+serve(name: Text, mode: Text) -> Result {
+    server = wayland.server(name)?
+    server.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) })?
+    queue = server.compositor.clone()
+    frames = 0
+    connected = 0
+    deadline = clock + 10
+    while clock < deadline {
+        server.poll(50)?
+        while queue.count > 0 {
+            pending = queue.next else {
+                return Err("missing event")
+            }
+            event = pending.event
+            if event.kind == Connected {
+                connected++
+            } else if event.kind == Disconnected {
+                connected = connected - 1
+                if connected == 0 {
+                    if mode != "info" and frames == 0 {
+                        return Err("client disconnected without a frame")
+                    }
+                    print("frames {frames}")
+                    return Ok
+                }
+            } else if event.kind == Committed {
+                surface = event.surface else {
+                    return Err("missing surface")
+                }
+                if event.state.role == Toplevel or event.state.role == LayerSurface {
+                    event.state.image {
+                        Some(image) {
+                            if image.pixels.count != I64(image.width) * I64(image.height) {
+                                return Err("incomplete frame")
+                            }
+                            if frames == 0 {
+                                print("frame {image.width}x{image.height}")
+                                if mode == "server" and not surface.destroyed {
+                                    server.close(surface)?
+                                }
+                            }
+                            frames++
+                        }
+                        None {}
+                    }
+                }
+            }
+        }
+    }
+    Err("client timed out")
+}
+
+show_frame(display: wayland.Display, window: wayland.Window) -> Result {
+    display.roundtrip?
+    if not window.ready {
+        return Err("no configure")
+    }
+    size = window.size
+    width: I32 = if size.width > 0 {
+        size.width
+    } else {
+        160
+    }
+    height: I32 = if size.height > 0 {
+        size.height
+    } else {
+        90
+    }
+    buffer = display.buffer(width, height, false)?
+    pixels: [U32] = []
+    for i = 0..I64(width) * I64(height) {
+        pixels.append(123456)
+    }
+    buffer.write(pixels)?
+    frame = window.surface.frame?
+    window.present(buffer)?
+    deadline = clock + 3
+    while not frame.done and clock < deadline {
+        display.wait(200)?;
+    }
+    if not frame.done {
+        return Err("frame callback timed out")
+    }
+    print("presented {width}x{height}, surface {window.surface.version}, shell {window.version}")
+    Ok
+}
+
+client_test(layer: Bool) -> Result {
+    display = wayland.connect(env("WAYLAND_DISPLAY"))?
+    monitors = display.outputs?
+    if monitors.is_empty {
+        return Err("no output")
+    }
+    if layer {
+        panel = display.panel(wayland.Panel { name: "test" height: 24 exclusive_zone: 24 })?
+        show_frame(display, panel)?
+    }
+    window = display.window("Test", "hilen-test")?
+    show_frame(display, window)?
+    window.drop()
+    display.roundtrip
+}
+
+run_test -> Result {
+    if args.count != 1 {
+        return Err("expected one test mode")
+    }
+    mode = args[0]
+    if mode == "client" or mode == "layer" {
+        client_test(mode == "layer")?
+    } else {
+        serve("test-display", mode)?
+    }
+    Ok
+}
+
+main {
+    run_test?
+}

@@ -1,0 +1,180 @@
+import std.thread
+
+EventKind {
+    Connected
+    Disconnected
+    Created
+    Committed
+    Destroyed
+    Redraw
+    WindowRequest
+    CursorChanged
+}
+
+SurfaceState {
+    parent_id: U64 = 0
+    sibling_id: U64 = 0
+    above: Bool = true
+    input_region: Region = Region { infinite: true }
+    opaque_region: Region = Region {}
+    position: gm.Point<I32> = gm.Point {}
+    title: Text = ""
+    app_id: Text = ""
+    role: SurfaceRole = Plain
+    anchors: I32 = 0
+    exclusive_edge: I32 = 0
+    exclusive_zone: I32 = 0
+    layer: I32 = 0
+    keyboard_mode: I32 = 0
+    margins: [I32] = []
+    image: Image? = None
+    revision: I64 = 0
+    damage: [gm.Rect<I32>] = []
+    buffer_damage: [gm.Rect<I32>] = []
+    scale: I32 = 1
+    transform: I32 = 0
+    offset: gm.Point<I32> = gm.Point {}
+}
+
+Event {
+    hotspot: gm.Point<I32> = gm.Point {}
+    request: Text = ""
+    argument: I32 = 0
+    kind: EventKind
+    client: Client
+    surface: ServerSurface? = None
+    state: SurfaceState = SurfaceState {}
+}
+
+Listener {
+    kind: EventKind
+    source: U64
+    active: Bool = true
+    invoke: Event -> Void
+}
+
+Listener {
+    cancel {
+        active = false
+        invoke = fn(event: Event) {}
+    }
+}
+
+Subscription {
+    listener: Heap<Listener>
+}
+
+Subscription {
+    cancel {
+        listener.cancel()
+    }
+
+    active = listener.active
+
+    cancellation = Cancellation { slot: listener.weak }
+}
+
+Cancellation {
+    slot: Weak<Listener>
+}
+
+Cancellation {
+    cancel {
+        if slot.alive {
+            slot.cancel()
+        }
+    }
+}
+
+Listeners {
+    slots: [Weak<Listener>] = []
+}
+
+Listeners {
+    on(source: U64, kind: EventKind, handler: Event -> Void) {
+        slot = Heap.new(Listener { source: source kind: kind invoke: handler })
+        slots.append(slot.weak)
+        Subscription { listener: slot }
+    }
+
+    close {
+        for slot in slots {
+            if slot.alive {
+                slot.cancel()
+            }
+        }
+    }
+
+    matching(kind: EventKind, client: U64, surface: U64) -> [Weak<Listener>] {
+        selected: [Weak<Listener>] = []
+        keep: [Weak<Listener>] = []
+        for slot in slots {
+            if slot.alive and slot.active {
+                keep.append(slot.clone())
+                if slot.kind == kind and (slot.source == 0 or slot.source == client or slot.source == surface) {
+                    selected.append(slot.clone())
+                }
+            }
+        }
+        slots = keep
+        selected
+    }
+}
+
+Pending {
+    event: Event
+    consumed: Atomic<Bool>
+    targets: [Weak<Listener>]
+    busy: Atomic<Bool>
+}
+
+Pending {
+    dispatch -> Bool {
+        if busy.load or consumed.swap(true) {
+            return false
+        }
+        busy.store(true)
+        for target in targets {
+            if target.alive and target.active {
+                handler = target.invoke.clone()
+                handler(event.clone())
+            }
+        }
+        busy.store(false)
+        true
+    }
+}
+
+EventQueue {
+    busy: Atomic<Bool> = Atomic.new(false)
+    incoming: [Pending] = []
+    outgoing: [Pending] = []
+}
+
+EventQueue {
+    enqueue(event: Event, targets: [Weak<Listener>]) {
+        incoming.append(Pending { event: event targets: targets consumed: Atomic.new(false) busy: busy.clone() })
+    }
+
+    count = incoming.count + outgoing.count
+
+    next -> Pending? {
+        if busy.load {
+            return None
+        }
+        if outgoing.is_empty {
+            outgoing = incoming.reversed
+            incoming = []
+        }
+        outgoing.pop
+    }
+}
+
+SurfaceRole {
+    Plain
+    Toplevel
+    Child
+    Popup
+    LayerSurface
+    Cursor
+}

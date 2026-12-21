@@ -1,0 +1,100 @@
+Server {
+    host: Host
+    compositor: Compositor
+    scene: Heap<Scene>
+}
+
+server(name: Text) -> Result<Server> {
+    if name.is_empty {
+        return Err("a Wayland server needs a socket name")
+    }
+    host = wl_display_create {
+        Some(value) value
+        None {
+            return Err("cannot create the Wayland display")
+        }
+    }
+    if wl_display_add_socket(host, name) < 0 {
+        return Err("cannot open the Wayland socket {name}")
+    }
+    scene = Heap.new(Scene {})
+    compositor = Compositor { scene: scene.weak }
+    notify: (Text, U64, U64, I32, I32, I32, I32, Text, FrameView) -> Void = fn(action: Text, peer: U64, id: U64, x: I32, y: I32, w: I32, h: I32, detail: Text, view: FrameView) {
+        target = scene.clone()
+        target.receive(scene.clone(), action, peer, id, x, y, w, h, detail, view)
+    }
+    if not hw_start(host, notify) or not hw_shells(host) or not hw_subcompositor(host) or not hw_seat(host) or not hw_manager(host) or not hw_text_protocols(host) {
+        return Err("cannot register the Wayland compositor")
+    }
+    Ok(Server { host: host compositor: compositor scene: scene })
+}
+
+Server {
+    dispatch(timeout_ms: I32) -> Result {
+        if compositor.count > 0 and timeout_ms > 0 {
+            poll(0)?
+        } else {
+            poll(timeout_ms)?
+        }
+        compositor.dispatch
+        Ok
+    }
+
+    poll(timeout_ms: I32) -> Result {
+        if timeout_ms < 0 {
+            return Err("expected a nonnegative timeout")
+        }
+        events = wl_display_get_event_loop(host)
+        if wl_event_loop_dispatch(events, timeout_ms) < 0 {
+            return Err("Wayland server dispatch failed")
+        }
+        wl_display_flush_clients(host)
+        Ok
+    }
+
+    drop {
+        wl_display_destroy_clients(host)
+        scene.listeners.close()
+    }
+}
+
+Server {
+    add_output(output: Output) -> Result {
+        bounds = output.bounds
+        if bounds.width <= 0 or bounds.height <= 0 or output.scale <= 0 {
+            return Err("output dimensions and scale must be positive")
+        }
+        if not hw_output(host, bounds.x, bounds.y, bounds.width, bounds.height, output.scale) {
+            return Err("cannot register a Wayland output")
+        }
+        Ok
+    }
+}
+
+Server {
+    configure(surface: ServerSurface, size: gm.Size<I32>) -> Result {
+        surface.require_live?
+        if not hw_configure(host, surface.id, size.width, size.height) {
+            return Err("cannot configure this surface")
+        }
+        Ok
+    }
+
+    close(surface: ServerSurface) -> Result {
+        surface.require_live?
+        if not hw_close(host, surface.id) {
+            return Err("surface has no window role")
+        }
+        Ok
+    }
+}
+
+Server {
+    configure_window(surface: ServerSurface, size: gm.Size<I32>, state: WindowState) -> Result {
+        surface.require_live?
+        if not hw_configure_window(host, surface.id, size.width, size.height, state.maximized, state.fullscreen, state.active, state.suspended, state.constrained) {
+            return Err("cannot configure a toplevel window")
+        }
+        Ok
+    }
+}

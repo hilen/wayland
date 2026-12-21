@@ -1,0 +1,89 @@
+Exchange {
+    handle: NativeExchange
+}
+
+Transfer {
+    reader: NativeRead
+    mime: Text
+}
+
+Display {
+    exchange(input: Input) -> Result<Exchange> {
+        item = advertised("wl_data_device_manager")?
+        hw_exchange(input.device, registry, item.name, item.negotiate(4)?) {
+            Some(handle) Ok(Exchange { handle: handle })
+            None Err("cannot open the data device for this seat")
+        }
+    }
+}
+
+Exchange {
+    set_clipboard(mime: Text, data: [U8]) -> Result {
+        if not hw_copy_data(handle, mime, data) {
+            return Err("cannot set clipboard without focus and a valid payload")
+        }
+        Ok
+    }
+
+    copy_text(text: Text) -> Result {
+        set_clipboard("text/plain;charset=utf-8", text.bytes)
+    }
+
+    clear_clipboard -> Result {
+        if not hw_clear_data(handle) {
+            return Err("cannot clear clipboard without focus")
+        }
+        Ok
+    }
+
+    start_drag(origin: Surface, mime: Text, data: [U8]) -> Result {
+        if not hw_drag_data(handle, origin.handle, mime, data) {
+            return Err("a drag needs valid data and a button press on the origin surface")
+        }
+        Ok
+    }
+
+    clipboard_type = hw_offer_type(handle, false)
+
+    drag_type = hw_offer_type(handle, true)
+
+    drag_target = hw_drag_target(handle)
+
+    drag_position -> gm.Point = gm.Point { x: F32(hw_drag_x(handle)) / 256 y: F32(hw_drag_y(handle)) / 256 }
+
+    dropped = hw_dropped(handle)
+
+    drag_finished = hw_drag_finished(handle)
+
+    drag_cancelled = hw_drag_cancelled(handle)
+
+    progress = hw_progress(handle)
+
+    read_clipboard -> Result<Transfer> {
+        hw_read_data(handle, false) {
+            Some(reader) Ok(Transfer { reader: reader mime: clipboard_type })
+            None Err("no clipboard offer")
+        }
+    }
+
+    read_drop -> Result<Transfer> {
+        mime = drag_type
+        hw_read_data(handle, true) {
+            Some(reader) Ok(Transfer { reader: reader mime: mime })
+            None Err("no dropped data")
+        }
+    }
+}
+
+Transfer {
+    read -> Result<[U8]?> {
+        status = hw_read_status(reader)
+        if status < 0 {
+            return Err("transfer failed or exceeded 16 MiB")
+        }
+        if status == 0 {
+            return Ok(None)
+        }
+        Ok(Some(hw_read_bytes(reader)))
+    }
+}

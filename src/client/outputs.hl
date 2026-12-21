@@ -1,0 +1,82 @@
+OutputInfo {
+    pending: Output = Output { bounds: gm.Rect {} }
+    current: Output? = None
+}
+
+OutputBinding {
+    handle: NativeOutput
+    info: Heap<OutputInfo>
+}
+
+OutputBinding {
+    snapshot = info.current.clone()
+}
+
+Display {
+    bind_outputs -> Result<[OutputBinding]> {
+        outputs: [OutputBinding] = []
+        for item in catalog.entries {
+            if item.interface != "wl_output" or item.version < 2 {
+                continue
+            }
+            version = item.negotiate(4)?
+            handle = wl_registry_bind(registry, item.name, wl_output_interface, version) {
+                Some(bound) bound
+                None {
+                    return Err("cannot bind Wayland output")
+                }
+            }
+            info = Heap.new(OutputInfo {})
+            info.pending.name = item.name
+            listener = OutputListener {
+                geometry: fn(source: NativeOutput, x: I32, y: I32, w: I32, h: I32, subpixel: I32, make: Text, model: Text, transform: I32) {
+                    state = info.clone()
+                    state.pending.bounds.origin = gm.Point { x: x y: y }
+                }
+                mode: fn(source: NativeOutput, flags: U32, width: I32, height: I32, refresh: I32) {
+                    if flags % 2 == 1 {
+                        state = info.clone()
+                        state.pending.bounds.size = gm.Size { width: width height: height }
+                    }
+                }
+                done: fn(source: NativeOutput) {
+                    state = info.clone()
+                    state.current = Some(state.pending.clone())
+                }
+                name: fn(source: NativeOutput, label: Text) {
+                    state = info.clone()
+                    state.pending.label = label
+                }
+                description: fn(source: NativeOutput, description: Text) {
+                    state = info.clone()
+                    state.pending.description = description
+                }
+                scale: fn(source: NativeOutput, scale: I32) {
+                    state = info.clone()
+                    state.pending.scale = scale
+                }
+            }
+            if wl_output_add_listener(handle, listener) < 0 {
+                return Err("cannot listen for Wayland output changes")
+            }
+            outputs.append(OutputBinding { handle: handle info: info })
+        }
+        Ok(outputs)
+    }
+
+    outputs -> Result<[Output]> {
+        roundtrip?
+        bindings = bind_outputs?
+        roundtrip?
+        result: [Output] = []
+        for binding in bindings {
+            binding.snapshot {
+                Some(output) {
+                    result.append(output)
+                }
+                None {}
+            }
+        }
+        Ok(result)
+    }
+}

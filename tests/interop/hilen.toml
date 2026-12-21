@@ -1,0 +1,6 @@
+[package]
+name = "interop"
+
+[dependencies]
+wayland = { path = "../.." }
+gm = { path = "../../../gm" }

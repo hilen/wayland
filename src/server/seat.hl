@@ -1,0 +1,147 @@
+fixed_coordinate(value: F32) -> Result<I32> {
+    if not (value >= -8388608 and value < 8388608) {
+        return Err("coordinate outside Wayland fixed point range")
+    }
+    Ok(I32(value * 256))
+}
+
+Server {
+    focus(surface: ServerSurface, at: gm.Point) -> Result {
+        surface.require_live?
+        if not hw_focus(host, surface.id, fixed_coordinate(at.x)?, fixed_coordinate(at.y)?) {
+            return Err("cannot focus this surface")
+        }
+        Ok
+    }
+
+    clear_focus -> Result {
+        if not hw_focus(host, 0, 0, 0) {
+            return Err("cannot clear focus")
+        }
+        Ok
+    }
+
+    motion(time: U32, point: gm.Point) -> Result {
+        if not hw_pointer_event(host, 0, time, fixed_coordinate(point.x)?, fixed_coordinate(point.y)?) {
+            return Err("no pointer focus")
+        }
+        Ok
+    }
+
+    button(time: U32, code: I32, pressed: Bool) -> Result {
+        state: I32 = if pressed {
+            1
+        } else {
+            0
+        }
+        if code < 0 or not hw_pointer_event(host, 1, time, code, state) {
+            return Err("invalid button or no pointer focus")
+        }
+        Ok
+    }
+
+    scroll(time: U32, delta: gm.Point) -> Result {
+        if not hw_pointer_event(host, 2, time, fixed_coordinate(delta.x)?, fixed_coordinate(delta.y)?) {
+            return Err("no pointer focus")
+        }
+        Ok
+    }
+
+    key(time: U32, code: U32, pressed: Bool) -> Result {
+        if not hw_key(host, time, code, pressed) {
+            return Err("invalid key transition or no keyboard focus")
+        }
+        Ok
+    }
+
+    touch_down(time: U32, id: I32, at: gm.Point) -> Result {
+        if not hw_touch(host, 0, time, id, fixed_coordinate(at.x)?, fixed_coordinate(at.y)?) {
+            return Err("cannot start touch")
+        }
+        Ok
+    }
+
+    touch_motion(time: U32, id: I32, at: gm.Point) -> Result {
+        if not hw_touch(host, 1, time, id, fixed_coordinate(at.x)?, fixed_coordinate(at.y)?) {
+            return Err("unknown touch contact")
+        }
+        Ok
+    }
+
+    touch_up(time: U32, id: I32) -> Result {
+        if not hw_touch(host, 2, time, id, 0, 0) {
+            return Err("unknown touch contact")
+        }
+        Ok
+    }
+
+    cancel_touches -> Result {
+        if not hw_touch(host, 3, 0, 0, 0, 0) {
+            return Err("cannot cancel touches without focus")
+        }
+        Ok
+    }
+}
+
+Server {
+    drag_to(surface: ServerSurface, time: U32, point: gm.Point) -> Result {
+        surface.require_live?
+        if not hw_drag_to(host, surface.id, time, fixed_coordinate(point.x)?, fixed_coordinate(point.y)?) {
+            return Err("no active drag or target data device")
+        }
+        Ok
+    }
+
+    end_drag(deliver: Bool) -> Result {
+        if not hw_end_drag(host, deliver) {
+            return Err("no active drag or target surface")
+        }
+        Ok
+    }
+}
+
+Server {
+    warp(point: gm.Point) -> Result {
+        if not hw_pointer_event(host, 3, 0, fixed_coordinate(point.x)?, fixed_coordinate(point.y)?) {
+            return Err("no pointer focus")
+        }
+        Ok
+    }
+
+    wheel(time: U32, horizontal: Bool, steps_120: I32, inverted: Bool) -> Result {
+        if not hw_wheel(host, time, horizontal, steps_120, inverted) {
+            return Err("invalid wheel delta or no pointer focus")
+        }
+        Ok
+    }
+
+    repeat_key(time: U32, code: U32) -> Result {
+        if not hw_repeat_key(host, time, code) {
+            return Err("key is not pressed")
+        }
+        Ok
+    }
+
+    contact(id: I32, major: F32, minor: F32, angle: F32) -> Result {
+        if not hw_contact(host, id, fixed_coordinate(major)?, fixed_coordinate(minor)?, fixed_coordinate(angle)?) {
+            return Err("invalid touch contact")
+        }
+        Ok
+    }
+}
+
+Server {
+    commit_text(text: Text) -> Result {
+        if not hw_text_send(host, text, false) {
+            return Err("no focused text input or text exceeds 4000 bytes")
+        }
+        Ok
+    }
+
+    preedit(text: Text) -> Result {
+        if not hw_text_send(host, text, true) {
+            return Err("no focused text input or text exceeds 4000 bytes")
+        }
+        Ok
+    }
+}

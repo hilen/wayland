@@ -1,0 +1,116 @@
+test shell_roles {
+    name = "hilen-windows"
+    host = wayland.server(name)?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) })?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    expect(queue.dispatch == 1)
+    window = display.window("Notes", "notes")?
+    panel = display.panel(wayland.Panel { name: "bar" height: 24 exclusive_zone: 24 })?
+    expect(not window.ready)
+    pump(host, display)?
+    expect(window.ready and panel.ready)
+    expect(panel.size.width == 800 and panel.size.height == 24)
+    top = queue.next?.event.surface?
+    initial = queue.next?
+    expect(initial.event.state.title == "Notes")
+    expect(initial.event.state.app_id == "notes")
+    expect(initial.event.state.role == Toplevel)
+    bar = queue.next?.event.surface?
+    configured = queue.next?
+    expect(configured.event.state.role == LayerSurface)
+    expect(configured.event.state.exclusive_zone == 24)
+    expect(configured.event.state.anchors == 13)
+    host.configure(top, gm.Size { width: 3 height: 2 })?
+    host.close(bar)?
+    pump(host, display)?
+    expect(window.size.width == 3 and window.size.height == 2)
+    expect(panel.closed)
+    buffer = display.buffer(3, 2, false)?
+    buffer.write([1 2 3 4 5 6])?
+    window.set_title("Changed")?
+    window.present(buffer)?
+    pump(host, display)?
+    expect(top.state.image?.pixels[5] == 6)
+    expect(top.state.title == "Changed")
+    expect(initial.event.state.title == "Notes")
+    host.close(top)?
+    pump(host, display)?
+    expect(window.closed)
+}
+
+test popup_role {
+    name = "hilen-popup"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    parent = display.window("Parent", "app")?
+    pump(host, display)?
+    buffer = display.buffer(10, 10, true)?
+    parent.present(buffer)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    expect(queue.dispatch == 4)
+    child = display.popup(parent, gm.rect<I32>(3, 5, 6, 8))?
+    pump(host, display)?
+    expect(child.ready and child.position.x == 3 and child.position.y == 5)
+    expect(child.size.width == 6 and child.size.height == 8)
+    popup = queue.next?.event.surface?
+    expect(popup.state.role == Popup)
+    host.close(popup)?
+    pump(host, display)?
+    expect(child.closed)
+}
+
+test panel_output {
+    name = "hilen-panel-outputs"
+    host = wayland.server(name)?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) })?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(800, 0, 2560, 1440) scale: 2 })?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    outputs = display.bind_outputs?
+    pump(host, display)?
+    second = outputs[1].snapshot?
+    panel = display.panel(wayland.Panel { name: "bar" output: second.name height: 24 margin: 4 keyboard: true exclusive_zone: 28 })?
+    pump(host, display)?
+    expect(panel.size.width == 1280)
+    queue = host.compositor.clone()
+    peer = queue.next?
+    creation = queue.next?
+    state = queue.next?.event.state
+    expect(state.keyboard_mode == 1 and state.margins[0] == 4)
+    expect(state.exclusive_zone == 28)
+}
+
+test window_controls {
+    name = "hilen-controls"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    top = display.window("Notes", "notes")?
+    input = display.input?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    connection = queue.next?
+    window = queue.next?.event.surface?
+    initial = queue.next?
+    top.request(Maximize)?
+    pump(host, display)?
+    expect(queue.next?.event.request == "maximize")
+    host.configure_window(window, gm.Size { width: 800 height: 600 }, wayland.WindowState { maximized: true active: true })?
+    host.focus(window, gm.Point {})?
+    host.button(10, 272, true)?
+    pump(host, display)?
+    expect(top.state.maximized and top.state.active and not top.state.fullscreen)
+    top.begin_resize(input, BottomRight)?
+    pump(host, display)?
+    resize = queue.next?.event
+    expect(resize.request == "resize" and resize.argument == 10)
+}

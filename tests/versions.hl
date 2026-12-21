@@ -1,0 +1,165 @@
+test modern_surface {
+    name = "hilen-modern"
+    host = wayland.server(name)?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 1600, 1200) scale: 2 })?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    expect(surface.version == 7)
+    outputs = display.bind_outputs?
+    pump(host, display)?
+    expect(outputs[0].snapshot?.label == "Virtual-1")
+    expect(surface.preferred_scale == 2)
+    expect(surface.preferred_transform == 0)
+    surface.set_scale(2)?
+    surface.set_transform(1)?
+    surface.offset(gm.Point { x: 2 y: 3 })?
+    surface.damage_buffer(gm.rect<I32>(0, 0, 8, 4))?
+    buffer = display.buffer(8, 4, true)?
+    release = surface.present_with_release(buffer)?
+    pump(host, display)?
+    expect(release.done and not buffer.busy)
+    queue = host.compositor.clone()
+    peer = queue.next?
+    creation = queue.next?
+    state = queue.next?.event.state
+    expect(state.scale == 2 and state.transform == 1)
+    expect(state.buffer_damage[0].width == 8 and state.offset.y == 3)
+    child = display.child(surface)?
+    child.move_to(gm.Point { x: 4 y: 6 })
+    frame = child.surface.frame?
+    child.surface.present(buffer)?
+    pump(host, display)?
+    observed = queue.next?.event.surface?
+    expect(observed.state.revision == 0 and not frame.done)
+    surface.commit()
+    pump(host, display)?
+    expect(frame.done and observed.state.revision == 1)
+    expect(observed.state.position.y == 6 and observed.state.role == Child)
+    expect(observed.state.image?.width == 8)
+    child.synchronize(false)
+    child.surface.commit()
+    pump(host, display)?
+    expect(observed.state.revision == 2)
+}
+
+test modern_shell {
+    name = "hilen-shell-versions"
+    host = wayland.server(name)?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) })?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    top = display.window("top", "test")?
+    panel = display.panel(wayland.Panel { name: "menu" height: 24 exclusive_edge: 1 on_demand: true })?
+    pump(host, display)?
+    expect(top.version == 7 and top.capabilities == 15 and top.bounds.width == 800)
+    expect(panel.version == 5)
+    queue = host.compositor.clone()
+    peer = queue.next?
+    window = queue.next?.event.surface?
+    start = queue.next?
+    bar = queue.next?.event.surface?
+    expect(bar.state.exclusive_edge == 1 and bar.state.keyboard_mode == 2)
+    panel.set_layer(Overlay)?
+    host.configure_window(window, gm.Size { width: 200 height: 80 }, wayland.WindowState { suspended: true constrained: 3 })?
+    pump(host, display)?
+    expect(top.state.suspended and top.state.constrained == 3)
+    expect(bar.state.layer == 3)
+    popup = display.popup(top, gm.rect<I32>(1, 1, 6, 8))?
+    pump(host, display)?
+    popup.reposition(gm.rect<I32>(7, 9, 20, 20), 11)?
+    pump(host, display)?
+    expect(popup.reposition_token == 11 and popup.position.x == 7)
+}
+
+test modern_input {
+    name = "hilen-seat-versions"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    surface = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.focus(target, gm.Point {})?
+    host.warp(gm.Point { x: 2.5 })?
+    host.wheel(4, false, 30, true)?
+    host.key(5, 30, true)?
+    host.repeat_key(8, 30)?
+    host.key(10, 30, false)?
+    host.touch_down(13, 1, gm.Point {})?
+    host.contact(1, 4, 2, 45)?
+    host.touch_up(14, 1)?
+    pump(host, display)?
+    expect(input.next?.kind == RepeatInfo)
+    entered = input.next?
+    expect(entered.surface_id == surface.id)
+    expect(input.next?.kind == Focused)
+    expect(input.next?.kind == Modifiers)
+    warp = input.next?
+    expect(warp.kind == PointerWarped and warp.point.x == 2.5)
+    expect(input.next?.kind == ScrollSource)
+    wheel = input.next?
+    expect(wheel.kind == Wheel120 and wheel.value == 30)
+    direction = input.next?
+    expect(direction.kind == ScrollDirection and direction.value == 1)
+    expect(input.next?.frame == wheel.frame)
+    expect(input.next?.pressed)
+    expect(input.next?.repeated)
+    expect(not input.next?.pressed)
+    expect(input.next?.kind == TouchDown)
+    expect(input.next?.kind == TouchShape)
+    angle = input.next?
+    expect(angle.kind == TouchOrientation and angle.point.x == 45)
+    expect(input.next?.kind == TouchUp)
+}
+
+test modern_text {
+    name = "hilen-input-text"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    editor = display.text_input(input)?
+    surface = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.focus(target, gm.Point {})?
+    pump(host, display)?
+    expect(input.next?.kind == RepeatInfo)
+    expect(input.next?.kind == PointerEntered)
+    expect(input.next?.kind == Focused)
+    expect(input.next?.kind == Modifiers)
+    entered = input.next?
+    expect(entered.kind == TextEntered and entered.surface_id == surface.id)
+    editor.enable(true)?
+    pump(host, display)?
+    host.preedit("a")?
+    host.commit_text("ą")?
+    pump(host, display)?
+    expect(input.next?.kind == Preedit)
+    expect(input.next?.kind == TextDone)
+    inserted = input.next?
+    expect(inserted.kind == InsertText and inserted.text == "ą")
+    expect(input.next?.kind == TextDone)
+    editor.enable(false)?
+    pump(host, display)?
+    host.commit_text("disabled") {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason.contains("no focused text input"))
+        }
+    }
+}

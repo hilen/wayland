@@ -1,0 +1,65 @@
+test seat_events {
+    name = "hilen-input"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    surface = display.bind_surface?
+    pointer = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    cursor = queue.next?.event.surface?
+    host.focus(target, gm.Point { x: 20.25 y: 7 })?
+    host.motion(10, gm.Point { x: 3.5 y: -2 })?
+    host.button(12, 272, true)?
+    host.scroll(13, gm.Point { y: 2 })?
+    host.key(14, 30, true)?
+    host.key(15, 30, false)?
+    host.touch_down(16, 5, gm.Point { x: 1 y: 3 })?
+    host.touch_motion(17, 5, gm.Point { x: 3 y: 7 })?
+    host.touch_up(18, 5)?
+    pump(host, display)?
+    expect(input.next?.kind == RepeatInfo)
+    enter = input.next?
+    expect(enter.kind == PointerEntered and enter.surface_id == surface.id)
+    expect(enter.point.x == 20.25)
+    expect(input.next?.kind == Focused)
+    expect(input.next?.kind == Modifiers)
+    motion = input.next?
+    expect(motion.kind == PointerMoved and motion.point.x == 3.5)
+    button = input.next?
+    expect(button.kind == Button and button.pressed and button.code == 272)
+    expect(input.next?.kind == Scroll)
+    key = input.next?
+    expect(key.kind == Key and key.text == "a")
+    expect(not input.next?.pressed)
+    expect(input.next?.kind == TouchDown)
+    expect(input.next?.point.y == 7)
+    expect(input.next?.kind == TouchUp)
+    input.cursor(pointer, gm.Point { x: 2 y: 3 })?
+    pointer.commit()
+    pump(host, display)?
+    expect(cursor.state.role == Cursor)
+    changed = queue.next?.event
+    expect(changed.kind == CursorChanged and changed.surface?.id == cursor.id)
+    expect(changed.hotspot.x == 2 and changed.hotspot.y == 3)
+    expect(queue.next?.event.kind == Committed)
+    input.hide_cursor?
+    pump(host, display)?
+    hidden = queue.next?.event
+    expect(hidden.kind == CursorChanged)
+    hidden.surface {
+        Some(visible) {
+            expect(false)
+        }
+        None {}
+    }
+    host.clear_focus?
+    pump(host, display)?
+    expect(input.next?.kind == PointerLeft)
+    expect(input.next?.kind == Blurred)
+}

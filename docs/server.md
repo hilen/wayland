@@ -1,0 +1,65 @@
+# Wayland server
+
+`wayland.server(name)` creates a socket and owns the Wayland display.
+`add_output` advertises a virtual screen. The dimensions and scale must
+be positive. Keep the server alive while using its compositor.
+
+## Event delivery
+
+Each `Compositor` has one ordered queue. Choose one of these approaches
+for a batch.
+
+- `server.dispatch(timeout_ms)` reads native events and runs callbacks.
+  It avoids waiting if events are already queued.
+- `server.poll(timeout_ms)` reads events and flushes outgoing messages.
+  Use `server.compositor.next` to remove one `Pending` event. Examine
+  `event` and call `dispatch` once or let it drop without calling anyone.
+  `server.compositor.dispatch` drains the current batch and reports the count.
+
+Timeouts are in milliseconds. Use zero to poll without waiting. The native
+display and callbacks belong to the thread that created the server.
+
+Registration through `on` returns a `Subscription`. Keep it for as long
+as the callback is needed. Dropping it or calling `cancel` stops delivery.
+Use its `cancellation` handle inside another callback to cancel without
+owning the subscription.
+
+The compositor, client and surface can each have several listeners.
+Registration order determines delivery. Only listeners present when
+the event was queued can receive it. A listener cancelled before its turn
+is skipped. Dispatch cannot run recursively. A callback can request a
+redraw, which goes to the back of the queue for the next pass.
+
+## Surface lifetime
+
+A `Client` reports its connection state. A `ServerSurface` has a stable
+identifier and keeps its last state when its native surface disappears.
+Use `destroyed` before scheduling work. `require_live` and operations such
+as `request_redraw` return an error for a dead surface.
+
+The event kinds are `Connected`, `Disconnected`, `Created`, `Committed`,
+`Destroyed`, `Redraw`, `WindowRequest` and `CursorChanged`. Connection
+events have no surface. A cursor change without a surface hides the cursor.
+
+`event.state` captures the state at delivery to the queue. The live
+`surface.state` can already be newer. Keep the snapshot when drawing a
+particular revision. Drop processed snapshots promptly because each can
+retain a pixel image. Surface state includes the role, window metadata,
+parent and stacking information, regions, scale, transform, offset, damage
+and the optional image.
+
+## Compositor decisions
+
+`configure` sends a size. `configure_window` also supplies a `WindowState`.
+`close` requests that the client close a window. A `WindowRequest` names
+the client's request and carries its argument. The application decides
+whether to move, resize, maximize or minimize the window. Honor panel
+anchors and exclusive zones when allocating desktop space.
+
+The server copies supported shared-memory buffers on commit and releases
+them. It completes frame callbacks when it applies a commit. These callbacks
+do not measure monitor refresh or physical presentation. A compositor
+still needs its own rendering, output scheduling and input device integration.
+
+See [event and lifetime tests](../tests/surfaces.hl) and
+[the independent client test server](../tests/interop/main.hl).

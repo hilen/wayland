@@ -1,0 +1,111 @@
+test clipboard_and_drag {
+    name = "hilen-data"
+    host = wayland.server(name)?
+    left = wayland.client(Some(name.clone()))?
+    right = wayland.client(Some(name))?
+    host.poll(200)?
+    host.poll(200)?
+    pump(host, left)?
+    pump(host, right)?
+    a = left.bind_surface?
+    input_a = left.input?
+    sender = left.exchange(input_a)?
+    pump(host, left)?
+    pump(host, left)?
+    b = right.bind_surface?
+    input_b = right.input?
+    receiver = right.exchange(input_b)?
+    pump(host, right)?
+    pump(host, right)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    other = queue.next?
+    origin = queue.next?.event.surface?
+    target = queue.next?.event.surface?
+    host.focus(origin, gm.Point {})?
+    pump(host, left)?
+    sender.copy_text("Labas")?
+    pump(host, left)?
+    host.focus(target, gm.Point {})?
+    pump(host, right)?
+    expect(receiver.clipboard_type == "text/plain;charset=utf-8")
+    transfer = receiver.read_clipboard?
+    pump(host, right)?
+    pump(host, left)?
+    expect(Text.from_bytes(transfer.read??)? == "Labas")
+    receiver.clear_clipboard?
+    pump(host, right)?
+    expect(receiver.clipboard_type.is_empty)
+    host.focus(origin, gm.Point {})?
+    host.button(10, 272, true)?
+    pump(host, left)?
+    sender.start_drag(a, "application/octet-stream", [1 0 2 3])?
+    pump(host, left)?
+    host.drag_to(target, 11, gm.Point { x: 8 y: 9 })?
+    pump(host, right)?
+    expect(receiver.drag_target == b.id)
+    expect(receiver.drag_type == "application/octet-stream")
+    expect(receiver.drag_position.x == 8)
+    pump(host, right)?
+    host.end_drag(true)?
+    pump(host, right)?
+    expect(receiver.dropped)
+    drop = receiver.read_drop?
+    pump(host, right)?
+    pump(host, left)?
+    expect(sender.drag_finished)
+    bytes = drop.read??
+    expect(bytes.count == 4 and bytes[1] == 0 and bytes[3] == 3)
+}
+
+test transfers_and_disconnect {
+    name = "hilen-data-end"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    input = display.input?
+    clipboard = display.exchange(input)?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.focus(target, gm.Point {})?
+    pump(host, display)?
+    data: [U8] = []
+    data.reserve(1048576)
+    for i = 0..1048576 {
+        data.append(U8(i % 251))
+    }
+    clipboard.set_clipboard("application/octet-stream", data)?
+    pump(host, display)?
+    transfer = clipboard.read_clipboard?
+    pump(host, display)?
+    finished = false
+    for i = 0..64 {
+        clipboard.progress
+        transfer.read? {
+            Some(bytes) {
+                expect(bytes.count == 1048576)
+                expect(bytes[1048575] == U8(1048575 % 251))
+                finished = true
+                break
+            }
+            None {}
+        }
+    }
+    expect(finished)
+    next = clipboard.read_clipboard?
+    pump(host, display)?
+    next.drop()
+    expect(not clipboard.progress)
+    closing = clipboard.read_clipboard?
+    pump(host, display)?
+    host.drop()
+    clipboard.drop()
+    expect(not target.client.connected)
+    expect(target.destroyed)
+    expect(surface.id > 0)
+}

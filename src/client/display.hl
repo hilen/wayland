@@ -1,0 +1,154 @@
+Display {
+    connection: Connection
+    registry: Registry
+    factory: Factory
+    catalog: Heap<Catalog>
+}
+
+client(name: Text?) -> Result<Display> {
+    connection = wl_display_connect(name) {
+        Some(handle) handle
+        None {
+            return Err("cannot connect to the Wayland display")
+        }
+    }
+    registry = wl_display_get_registry(connection) {
+        Some(value) value
+        None {
+            return Err("cannot open the registry")
+        }
+    }
+    catalog = Heap.new(Catalog {})
+    additions = catalog.weak
+    removals = catalog.weak
+    listener = RegistryListener {
+        global: fn(source: Registry, name: U32, interface: Text, version: U32) {
+            state = additions.clone()
+            if state.alive {
+                state.add(Global { name: name interface: interface version: version })
+            }
+        }
+        global_remove: fn(source: Registry, name: U32) {
+            state = removals.clone()
+            if state.alive {
+                state.remove(name)
+            }
+        }
+    }
+    if wl_registry_add_listener(registry, listener) < 0 {
+        return Err("cannot listen for Wayland globals")
+    }
+    factory = hw_factory(registry) else {
+        return Err("cannot initialize Wayland objects")
+    }
+    Ok(Display { connection: connection registry: registry factory: factory catalog: catalog })
+}
+
+Catalog {
+    entries: [Global] = []
+}
+
+Catalog {
+    add(item: Global) {
+        entries.append(item)
+    }
+
+    remove(name: U32) {
+        for i = 0..entries.count {
+            if entries[i].name == name {
+                entries.remove(i)
+                break
+            }
+        }
+    }
+}
+
+Display {
+    roundtrip -> Result {
+        if wl_display_roundtrip(connection) < 0 {
+            return Err(hw_display_error(connection))
+        }
+        Ok
+    }
+
+    globals -> Result<[Global]> {
+        roundtrip?
+        Ok(catalog.entries.clone())
+    }
+}
+
+Completion {
+    done: Bool = false
+}
+
+Sync {
+    callback: Callback
+    completion: Heap<Completion>
+}
+
+Sync {
+    done = completion.done
+}
+
+Display {
+    sync -> Result<Sync> {
+        callback = wl_display_sync(connection) {
+            Some(value) value
+            None {
+                return Err("cannot send a Wayland sync request")
+            }
+        }
+        ticket = watch_sync(callback)?
+        if wl_display_flush(connection) < 0 {
+            return Err(hw_display_error(connection))
+        }
+        Ok(ticket)
+    }
+
+    dispatch -> Result {
+        if wl_display_dispatch(connection) < 0 {
+            return Err(hw_display_error(connection))
+        }
+        Ok
+    }
+}
+
+connect(name: Text?) -> Result<Display> {
+    display = client(name)?
+    display.roundtrip?
+    Ok(display)
+}
+
+Display {
+    wait(timeout_ms: I32) -> Result<Bool> {
+        if timeout_ms < 0 {
+            return Err("timeout must be nonnegative")
+        }
+        count = hw_wait(connection, timeout_ms)
+        if count < 0 {
+            return Err(hw_display_error(connection))
+        }
+        Ok(count > 0)
+    }
+
+    flush -> Result {
+        if wl_display_flush(connection) < 0 {
+            return Err(hw_display_error(connection))
+        }
+        Ok
+    }
+}
+
+watch_sync(callback: Callback) -> Result<Sync> {
+    completion = Heap.new(Completion {})
+    listener = CallbackListener {
+        done: fn(source: Callback, serial: U32) {
+            state = completion.clone()
+            state.done = true
+        }
+    }
+    if wl_callback_add_listener(callback, listener) < 0 {
+        return Err("cannot listen for the sync response")
+    }
+    Ok(Sync { callback: callback completion: completion })
+}

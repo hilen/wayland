@@ -1,0 +1,232 @@
+import std.thread
+
+pump(host: wayland.Server, display: wayland.Display) -> Result {
+    pending = display.sync?
+    host.poll(200)?
+    for attempt = 0..8 {
+        if pending.done {
+            return Ok
+        }
+        if not display.wait(250)? {
+            return Err("sync response timed out")
+        }
+    }
+    Err("sync was not delivered")
+}
+
+test surface_lifecycle {
+    name = "hilen-wayland-lifecycle"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    compositor = host.compositor.clone()
+    connected = compositor.next?
+    expect(connected.event.kind == Connected)
+    surface = display.bind_surface?
+    surface.damage(gm.rect<I32>(1, 2, 30, 40))?
+    surface.commit()
+    surface.damage(gm.rect<I32>(3, 4, 50, 60))?
+    surface.commit()
+    pump(host, display)?
+    expect(compositor.count == 3)
+    created = compositor.next?
+    expect(created.event.kind == Created)
+    observed = created.event.surface?
+    expect(not observed.destroyed)
+    expect(observed.state.revision == 2)
+    first = compositor.next?
+    second = compositor.next?
+    expect(first.event.kind == Committed and second.event.kind == Committed)
+    expect(first.event.state.revision == 1 and second.event.state.revision == 2)
+    expect(first.event.state.damage[0].width == 30)
+    expect(second.event.state.damage[0].width == 50)
+    surface.drop()
+    pump(host, display)?
+    gone = compositor.next?
+    expect(gone.event.kind == Destroyed)
+    expect(observed.destroyed)
+    expect(observed.state.damage[0].height == 60)
+    observed.require_live {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason == "surface is gone")
+        }
+    }
+}
+
+Stopper {
+    value: wayland.Cancellation? = None
+}
+
+test event_delivery {
+    name = "hilen-wayland-events"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    compositor = host.compositor.clone()
+    peer = compositor.next?.event.client
+    surface = display.bind_surface?
+    pump(host, display)?
+    observed = compositor.next?.event.surface?
+    calls = Atomic.new(0)
+    stop = Heap.new(Stopper {})
+    one = calls.clone()
+    two = calls.clone()
+    three = calls.clone()
+    four = calls.clone()
+    first = compositor.on(Committed, fn(event: wayland.Event) {
+            one.add(1)
+            stop.value {
+                Some(ticket) {
+                    ticket.cancel()
+                }
+                None {}
+            }
+    })?
+    other = observed.on(Committed, fn(event: wayland.Event) {
+            two.add(100);
+    })?
+    stop.value = Some(other.cancellation)
+    transient = peer.on(Committed, fn(event: wayland.Event) {
+            three.add(1000);
+    })?
+    surface.commit()
+    pump(host, display)?
+    transient.drop()
+    late = observed.on(Committed, fn(event: wayland.Event) {
+            four.add(10);
+    })?
+    item = compositor.next?
+    expect(calls.load == 0)
+    expect(item.dispatch)
+    expect(not item.dispatch)
+    expect(not other.active)
+    expect(calls.load == 1)
+    surface.commit()
+    pump(host, display)?
+    expect(compositor.dispatch == 1)
+    expect(calls.load == 12)
+    first.cancel()
+    first.cancel()
+    surface.commit()
+    pump(host, display)?
+    ignored = compositor.next?
+    expect(ignored.event.kind == Committed)
+    expect(compositor.dispatch == 0)
+    expect(calls.load == 12)
+    expect(late.active)
+}
+
+test event_batch {
+    name = "hilen-wayland-batch"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.dispatch(200)?
+    pending = display.sync?
+    host.dispatch(200)?
+    display.dispatch?
+    expect(pending.done)
+    compositor = host.compositor.clone()
+    surface = display.bind_surface?
+    pump(host, display)?
+    observed = compositor.next?.event.surface?
+    redraws = Atomic.new(0)
+    counter = redraws.clone()
+    painted = observed.on(Redraw, fn(event: wayland.Event) {
+            counter.add(1);
+    })?
+    nested = compositor.clone()
+    schedule = observed.on(Committed, fn(event: wayland.Event) {
+            target = event.surface!
+            target.request_redraw!
+            expect(nested.dispatch == 0)
+    })?
+    surface.commit()
+    sync = display.sync?
+    host.dispatch(200)?
+    display.dispatch?
+    expect(sync.done)
+    expect(redraws.load == 0)
+    expect(compositor.count == 1)
+    expect(compositor.dispatch == 1)
+    expect(redraws.load == 1)
+    expect(painted.active and schedule.active)
+    host.drop()
+    expect(observed.destroyed)
+    expect(not observed.client.connected)
+    expect(not painted.active and not schedule.active)
+    expect(compositor.count == 0)
+    observed.request_redraw {
+        Ok {
+            expect(false)
+        }
+        Err(reason) {
+            expect(reason == "surface is gone")
+        }
+    }
+}
+
+test virtual_output {
+    name = "hilen-wayland-output"
+    host = wayland.server(name)?
+    bounds = gm.rect<I32>(-800, 12, 1600, 1200)
+    host.add_output(wayland.Output { bounds: bounds scale: 2 })?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    outputs = display.bind_outputs?
+    expect(outputs.count == 1)
+    pump(host, display)?
+    monitor = outputs[0].snapshot?
+    expect(monitor.scale == 2)
+    expect(monitor.bounds.x == -800 and monitor.bounds.y == 12)
+    expect(monitor.bounds.width == 1600 and monitor.bounds.height == 1200)
+}
+
+test two_clients {
+    name = "hilen-wayland-clients"
+    host = wayland.server(name)?
+    left = wayland.client(Some(name.clone()))?
+    host.poll(200)?
+    pump(host, left)?
+    right = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, right)?
+    compositor = host.compositor.clone()
+    one = compositor.next?.event.client
+    two = compositor.next?.event.client
+    expect(one.id != two.id)
+    first = left.bind_surface?
+    pump(host, left)?
+    second = right.bind_surface?
+    pump(host, right)?
+    a = compositor.next?.event.surface?
+    b = compositor.next?.event.surface?
+    expect(a.client.id == one.id and b.client.id == two.id)
+    expect(a.id != b.id)
+    seen = Atomic.new(0)
+    count = seen.clone()
+    subscription = one.on(Committed, fn(event: wayland.Event) {
+            count.add(1);
+    })?
+    second.commit()
+    pump(host, right)?
+    first.commit()
+    pump(host, left)?
+    next = compositor.next?
+    expect(next.event.client.id == two.id)
+    expect(next.dispatch)
+    expect(seen.load == 0)
+    expect(compositor.dispatch == 1)
+    expect(seen.load == 1)
+    first.drop()
+    left.drop()
+    host.poll(200)?
+    expect(not one.connected and a.destroyed)
+    expect(two.connected and not b.destroyed)
+    expect(subscription.active)
+}
