@@ -55,6 +55,12 @@ See the [seat tests](../tests/input.hl) and
 
 ## Clipboard and drag and drop
 
+Compositors can call `server.enable_data_control?` to support the regular clipboard
+through `ext_data_control_manager_v1`. The process with keyboard focus can use a
+second connection to read or replace the selection. Losing focus blocks reads
+from existing offers. Primary selection is unsupported. The
+[data control test](../tests/control.hl) checks transfers in both directions.
+
 Keep an `Exchange` from `display.exchange(input)`. The source must keep
 processing display events so it can answer requests for its data.
 

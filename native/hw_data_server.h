@@ -3,7 +3,7 @@
 typedef struct HwSource {
     HwHost *host;
     char *mime;
-    bool used, actions_set;
+    bool used, actions_set, control;
     uint32_t actions;
 } HwSource;
 
@@ -11,7 +11,7 @@ typedef struct HwOffer {
     struct wl_resource *source;
     struct wl_listener gone;
     HwHost *host;
-    bool drag, accepted, dropped, finished, revoked;
+    bool drag, accepted, dropped, finished, revoked, control;
     uint32_t action;
     struct wl_list link;
 } HwOffer;
@@ -29,10 +29,23 @@ static void hw_offer_free(struct wl_resource *r) {
     free(offer);
 }
 
+// Clipboard libraries open a second connection from the focused process.
+static bool hw_control_focused(HwHost *h, struct wl_resource *r) {
+    HwSurface *focus = hw_find(h->display, h->focus);
+    if (!focus) return false;
+    pid_t owner, requester;
+    wl_client_get_credentials(wl_resource_get_client(focus->resource), &owner, NULL, NULL);
+    wl_client_get_credentials(wl_resource_get_client(r), &requester, NULL, NULL);
+    return owner > 0 && owner == requester;
+}
+
 static bool hw_offer_valid(struct wl_resource *r, HwOffer *offer, const char *mime) {
     if (!offer->source || offer->revoked || offer->finished) return false;
     HwHost *h = offer->host;
-    if (!offer->drag && (h->selection != offer->source || !hw_recipient(r, hw_find(h->display, h->focus)))) return false;
+    if (!offer->drag) {
+        if (h->selection != offer->source) return false;
+        if (offer->control ? !hw_control_focused(h, r) : !hw_recipient(r, hw_find(h->display, h->focus))) return false;
+    }
     HwSource *source = wl_resource_get_user_data(offer->source);
     return source->mime && mime && !strcmp(mime, source->mime);
 }
@@ -40,12 +53,19 @@ static bool hw_offer_valid(struct wl_resource *r, HwOffer *offer, const char *mi
 static void hw_accept(struct wl_client *c, struct wl_resource *r, uint32_t serial, const char *mime) {
     HwOffer *offer = wl_resource_get_user_data(r);
     offer->accepted = hw_offer_valid(r, offer, mime);
-    if (offer->source && !offer->revoked) wl_data_source_send_target(offer->source, offer->accepted ? mime : NULL);
+    if (offer->source && !offer->revoked) {
+        HwSource *src = wl_resource_get_user_data(offer->source);
+        if (!src->control) wl_data_source_send_target(offer->source, offer->accepted ? mime : NULL);
+    }
 }
 
 static void hw_receive(struct wl_client *c, struct wl_resource *r, const char *mime, int fd) {
     HwOffer *offer = wl_resource_get_user_data(r);
-    if (hw_offer_valid(r, offer, mime)) wl_data_source_send_send(offer->source, mime, fd);
+    if (hw_offer_valid(r, offer, mime)) {
+        HwSource *src = wl_resource_get_user_data(offer->source);
+        if (src->control) ext_data_control_source_v1_send_send(offer->source, mime, fd);
+        else wl_data_source_send_send(offer->source, mime, fd);
+    }
     close(fd);
 }
 
@@ -79,7 +99,11 @@ static const struct wl_data_offer_interface hw_offer_impl = {
     .set_actions = hw_offer_actions, .finish = hw_finish_offer
 };
 
-static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resource *source, bool drag) {
+static const struct ext_data_control_offer_v1_interface hw_control_offer_impl = {
+    .receive = hw_receive, .destroy = hw_destroy
+};
+
+static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resource *source, bool drag, bool control) {
     if (!source) return NULL;
     HwSource *src = wl_resource_get_user_data(source);
     if (!src->mime) return NULL;
@@ -88,8 +112,10 @@ static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resour
         wl_resource_post_no_memory(device);
         return NULL;
     }
-    struct wl_resource *r = hw_versioned(wl_resource_get_version(device), wl_resource_get_client(device), &wl_data_offer_interface, 0,
-                                      &hw_offer_impl, offer, hw_offer_free);
+    struct wl_client *client = wl_resource_get_client(device);
+    struct wl_resource *r = control
+        ? hw_object(client, &ext_data_control_offer_v1_interface, 0, &hw_control_offer_impl, offer, hw_offer_free)
+        : hw_versioned(wl_resource_get_version(device), client, &wl_data_offer_interface, 0, &hw_offer_impl, offer, hw_offer_free);
     if (!r) {
         free(offer);
         return NULL;
@@ -99,8 +125,14 @@ static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resour
     if (drag && wl_resource_get_version(device) < 3) offer->action = src->actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
     offer->host = src->host;
     offer->drag = drag;
+    offer->control = control;
     offer->gone.notify = hw_source_lost;
     wl_resource_add_destroy_listener(source, &offer->gone);
+    if (control) {
+        ext_data_control_device_v1_send_data_offer(device, r);
+        ext_data_control_offer_v1_send_offer(r, src->mime);
+        return r;
+    }
     wl_data_device_send_data_offer(device, r);
     wl_data_offer_send_offer(r, src->mime);
     if (drag && wl_resource_get_version(device) >= 3) wl_data_offer_send_source_actions(r, src->actions);
@@ -109,12 +141,18 @@ static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resour
 
 static void hw_select_for(HwHost *h, struct wl_resource *device) {
     if (hw_recipient(device, hw_find(h->display, h->focus)))
-        wl_data_device_send_selection(device, hw_offer(device, h->selection, false));
+        wl_data_device_send_selection(device, hw_offer(device, h->selection, false, false));
+}
+
+static void hw_control_selection(HwHost *h, struct wl_resource *device) {
+    struct wl_resource *source = hw_control_focused(h, device) ? h->selection : NULL;
+    ext_data_control_device_v1_send_selection(device, hw_offer(device, source, false, true));
 }
 
 static void hw_selection_changed(HwHost *h) {
     struct wl_resource *r;
     wl_resource_for_each(r, &h->devices) hw_select_for(h, r);
+    wl_resource_for_each(r, &h->controls) hw_control_selection(h, r);
 }
 
 static void hw_source_free(struct wl_resource *r) {
@@ -170,18 +208,26 @@ static void hw_make_source(struct wl_client *c, struct wl_resource *manager, uin
     if (!hw_versioned(wl_resource_get_version(manager), c, &wl_data_source_interface, id, &hw_source_impl, src, hw_source_free)) free(src);
 }
 
-static void hw_set_selection(struct wl_client *c, struct wl_resource *device, struct wl_resource *source, uint32_t serial) {
-    HwHost *h = wl_resource_get_user_data(device);
-    if (!hw_recipient(device, hw_find(h->display, h->focus)) ||
-        (int32_t)(serial - h->enter) < 0 || (int32_t)(serial - wl_display_get_serial(h->display)) > 0) return;
+static void hw_replace_selection(HwHost *h, struct wl_resource *source) {
     if (source) {
         HwSource *src = wl_resource_get_user_data(source);
         if (src->used || !src->mime) return;
         src->used = true;
     }
-    if (h->selection) wl_data_source_send_cancelled(h->selection);
+    if (h->selection) {
+        HwSource *previous = wl_resource_get_user_data(h->selection);
+        if (previous->control) ext_data_control_source_v1_send_cancelled(h->selection);
+        else wl_data_source_send_cancelled(h->selection);
+    }
     h->selection = source;
     hw_selection_changed(h);
+}
+
+static void hw_set_selection(struct wl_client *c, struct wl_resource *device, struct wl_resource *source, uint32_t serial) {
+    HwHost *h = wl_resource_get_user_data(device);
+    if (!hw_recipient(device, hw_find(h->display, h->focus)) ||
+        (int32_t)(serial - h->enter) < 0 || (int32_t)(serial - wl_display_get_serial(h->display)) > 0) return;
+    hw_replace_selection(h, source);
 }
 
 static void hw_start_drag(struct wl_client *c, struct wl_resource *device, struct wl_resource *source,
@@ -223,6 +269,66 @@ static bool hw_manager(struct wl_display *d) {
     return wl_global_create(d, &wl_data_device_manager_interface, 4, hw_host(d), hw_manager_bind) != NULL;
 }
 
+static const struct ext_data_control_source_v1_interface hw_control_source_impl = {
+    .offer = hw_advertise, .destroy = hw_destroy
+};
+
+static void hw_control_source(struct wl_client *c, struct wl_resource *manager, uint32_t id) {
+    HwSource *src = calloc(1, sizeof *src);
+    if (!src) {
+        wl_client_post_no_memory(c);
+        return;
+    }
+    src->host = wl_resource_get_user_data(manager);
+    src->control = true;
+    if (!hw_object(c, &ext_data_control_source_v1_interface, id, &hw_control_source_impl, src, hw_source_free)) free(src);
+}
+
+static void hw_control_set(struct wl_client *c, struct wl_resource *device, struct wl_resource *source) {
+    HwHost *h = wl_resource_get_user_data(device);
+    if (source) {
+        HwSource *src = wl_resource_get_user_data(source);
+        if (src->used) {
+            wl_resource_post_error(device, EXT_DATA_CONTROL_DEVICE_V1_ERROR_USED_SOURCE, "source already used");
+            return;
+        }
+        if (!src->mime || !hw_control_focused(h, device)) {
+            src->used = true;
+            ext_data_control_source_v1_send_cancelled(source);
+            return;
+        }
+    } else if (!hw_control_focused(h, device)) return;
+    hw_replace_selection(h, source);
+}
+
+static void hw_no_primary(struct wl_client *c, struct wl_resource *device, struct wl_resource *source) {
+    if (source) ext_data_control_source_v1_send_cancelled(source);
+}
+
+static const struct ext_data_control_device_v1_interface hw_control_device_impl = {
+    .set_selection = hw_control_set, .set_primary_selection = hw_no_primary, .destroy = hw_destroy
+};
+
+static void hw_control_device(struct wl_client *c, struct wl_resource *manager, uint32_t id, struct wl_resource *seat) {
+    HwHost *h = wl_resource_get_user_data(manager);
+    struct wl_resource *r = hw_object(c, &ext_data_control_device_v1_interface, id, &hw_control_device_impl, h, hw_device_gone);
+    if (!r) return;
+    wl_list_insert(&h->controls, wl_resource_get_link(r));
+    hw_control_selection(h, r);
+}
+
+static const struct ext_data_control_manager_v1_interface hw_control_manager_impl = {
+    .create_data_source = hw_control_source, .get_data_device = hw_control_device, .destroy = hw_destroy
+};
+
+static void hw_control_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    hw_object(c, &ext_data_control_manager_v1_interface, id, &hw_control_manager_impl, data, NULL);
+}
+
+static bool hw_enable_data_control(struct wl_display *d) {
+    return wl_global_create(d, &ext_data_control_manager_v1_interface, 1, hw_host(d), hw_control_bind) != NULL;
+}
+
 static bool hw_drag_to(struct wl_display *d, uint64_t id, uint32_t time, int32_t x, int32_t y) {
     HwHost *h = hw_host(d);
     HwSurface *to = hw_find(d, id), *old = hw_find(d, h->drag_target);
@@ -240,7 +346,7 @@ static bool hw_drag_to(struct wl_display *d, uint64_t id, uint32_t time, int32_t
         sent = true;
         if (old == to) wl_data_device_send_motion(device, time, x, y);
         else wl_data_device_send_enter(device, wl_display_next_serial(d), to->resource, x, y,
-                                       hw_offer(device, h->drag, true));
+                                       hw_offer(device, h->drag, true, false));
     }
     h->drag_target = sent ? id : 0;
     return sent;

@@ -1,6 +1,7 @@
 import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_sub.h> <hw_seat.h> <hw_data_server.h> <hw_text.h> <hw_idle.h> {
     hw_enable_dmabuf(display: Host, fd: I32) -> Bool
     hw_enable_idle(display: Host) -> Bool
+    hw_enable_data_control(display: Host) -> Bool
     hw_inhibited(display: Host, id: U64) -> Bool
     hw_dispatch_with(loop: EventLoop, fd: I32, timeout: I32) -> I32
     FrameView = struct HwView *

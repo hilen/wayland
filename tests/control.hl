@@ -1,0 +1,52 @@
+import C <control_test.h> {
+    control_open(name: Text) -> Bool
+    control_bind -> Bool
+    control_copy -> Bool
+    control_events -> Bool
+    control_read -> Bool
+    control_matches(expected: Text) -> Bool
+    control_close()
+}
+
+test clipboard_control {
+    name = "control"
+    host = wayland.server(name)?
+    host.enable_data_control?
+    display = wayland.client(Some(name.clone()))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    input = display.input?
+    clipboard = display.exchange(input)?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.focus(target, gm.Point {})?
+    pump(host, display)?
+    expect(control_open(name))
+    host.poll(200)?
+    host.poll(200)?
+    expect(control_bind)
+    expect(control_copy)
+    host.poll(200)?
+    pump(host, display)?
+    expect(clipboard.clipboard_type == "text/plain;charset=utf-8")
+    transfer = clipboard.read_clipboard?
+    pump(host, display)?
+    expect(control_events)
+    expect(Text.from_bytes(transfer.read??)? == "Notes")
+    clipboard.copy_text("Labas")?
+    pump(host, display)?
+    expect(control_events)
+    expect(control_read)
+    host.poll(200)?
+    pump(host, display)?
+    expect(control_matches("Labas"))
+    host.clear_focus?
+    expect(control_read)
+    host.poll(200)?
+    expect(control_matches(""))
+    control_close()
+}

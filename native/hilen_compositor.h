@@ -15,7 +15,7 @@ typedef struct HwHost {
     struct wl_listener destroyed;
     HwNotify notify;
     void *context;
-    struct wl_list swipes, pointers, keyboards, touches, devices, offers, texts;
+    struct wl_list swipes, pointers, keyboards, touches, devices, controls, offers, texts;
     uint64_t focus, pointer_focus, drag_target;
     uint32_t enter, pointer_enter, button_serial;
     int32_t pointer_x, pointer_y;
@@ -139,6 +139,7 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     wl_list_init(&host->keyboards);
     wl_list_init(&host->touches);
     wl_list_init(&host->devices);
+    wl_list_init(&host->controls);
     wl_list_init(&host->offers);
     wl_list_init(&host->texts);
     host->notify = notify;

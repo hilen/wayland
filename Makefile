@@ -5,6 +5,7 @@ PROTOCOL_DIR ?= $(abspath $(dir $(XDG_SHELL))/../..)
 TEXT_INPUTS = $(PROTOCOL_DIR)/unstable/text-input/text-input-unstable-v1.xml $(PROTOCOL_DIR)/unstable/text-input/text-input-unstable-v3.xml
 POINTER_GESTURES = $(PROTOCOL_DIR)/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml
 IDLE_INHIBIT = $(PROTOCOL_DIR)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
+DATA_CONTROL = $(PROTOCOL_DIR)/staging/ext-data-control/ext-data-control-v1.xml
 
 .PHONY: test
 test:
@@ -15,7 +16,8 @@ test:
 protocols:
 	@test -n "$(SCANNER)" && test -f "$(XDG_SHELL)" && test -f "$(LAYER_SHELL)" || { echo "Set SCANNER, XDG_SHELL and LAYER_SHELL"; exit 1; }
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
-	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS) $(POINTER_GESTURES) $(IDLE_INHIBIT); do \
+	echo '#pragma once' > "$$tmp/all"; \
+	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS) $(POINTER_GESTURES) $(IDLE_INHIBIT) $(DATA_CONTROL); do \
 		for side in client-header server-header; do \
 			$(SCANNER) "$$side" < "$$xml" > "$$tmp/side"; \
 			sed '/^\s*\/\*\*/,/\*\//d' "$$tmp/side" >> "$$tmp/all"; \

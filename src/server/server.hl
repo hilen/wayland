@@ -114,6 +114,13 @@ Server {
 }
 
 Server {
+    enable_data_control -> Result {
+        if not hw_enable_data_control(host) {
+            return Err("cannot register clipboard data control")
+        }
+        Ok
+    }
+
     enable_idle -> Result {
         if not hw_enable_idle(host) {
             return Err("cannot register idle inhibition")
