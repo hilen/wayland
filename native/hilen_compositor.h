@@ -15,16 +15,17 @@ typedef struct HwHost {
     struct wl_listener destroyed;
     HwNotify notify;
     void *context;
-    struct wl_list pointers, keyboards, touches, devices, offers, texts;
-    uint64_t focus, drag_target;
-    uint32_t enter, button_serial;
+    struct wl_list swipes, pointers, keyboards, touches, devices, offers, texts;
+    uint64_t focus, pointer_focus, drag_target;
+    uint32_t enter, pointer_enter, button_serial;
+    int32_t pointer_x, pointer_y;
     uint32_t keys[256], key_count;
     int32_t contacts[32];
     size_t contact_count;
     struct wl_resource *selection, *drag;
     struct xkb_state *keys_state;
     struct wl_display *display;
-    struct wl_list surfaces;
+    struct wl_list surfaces, outputs;
     int32_t width, height, scale;
     unsigned output_count;
 } HwHost;
@@ -40,6 +41,7 @@ typedef struct HwSurface {
     uint64_t client, id;
     struct wl_list frames, link;
     struct wl_resource *resource, *xdg, *top, *layer, *popup;
+    struct HwOutput *output;
     HwPosition position;
     int32_t popup_x, popup_y;
     int32_t scale, transform, offset_x, offset_y;
@@ -56,6 +58,7 @@ typedef struct HwSurface {
     struct wl_listener buffer_gone;
     struct wl_resource *buffer;
     bool attached;
+    unsigned inhibitors;
 } HwSurface;
 
 typedef struct HwFrame {
@@ -83,7 +86,9 @@ static void hw_client_new(struct wl_listener *listener, void *data) {
     client->id = ++hw_ids;
     client->destroyed.notify = hw_client_gone;
     wl_client_add_destroy_listener(data, &client->destroyed);
-    host->notify("connect", client->id, 0, 0, 0, 0, 0, "", NULL, host->context);
+    pid_t pid = 0;
+    wl_client_get_credentials(data, &pid, NULL, NULL);
+    host->notify("connect", client->id, 0, pid, 0, 0, 0, "", NULL, host->context);
 }
 
 static void hw_host_gone(struct wl_listener *listener, void *data) {
@@ -128,7 +133,9 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     host->display = display;
     host->scale = 1;
     wl_list_init(&host->surfaces);
+    wl_list_init(&host->outputs);
     wl_list_init(&host->pointers);
+    wl_list_init(&host->swipes);
     wl_list_init(&host->keyboards);
     wl_list_init(&host->touches);
     wl_list_init(&host->devices);
@@ -151,8 +158,11 @@ static void hw_surface_gone(struct wl_resource *resource) {
     }
     if (surface->host->focus == surface->id) {
         surface->host->focus = 0;
-        surface->host->button_serial = 0;
         surface->host->contact_count = 0;
+    }
+    if (surface->host->pointer_focus == surface->id) {
+        surface->host->pointer_focus = 0;
+        surface->host->button_serial = 0;
     }
     wl_list_remove(&surface->link);
     wl_array_release(&surface->serials);
@@ -293,10 +303,20 @@ static void hw_buffer_gone(struct wl_listener *listener, void *data) {
     s->attached = false;
 }
 
+extern bool hw_dmabuf_provider(struct wl_display *, int) __attribute__((weak));
+extern uint32_t *hw_dmabuf_pixels(struct wl_display *, struct wl_resource *, int32_t *, int32_t *, bool *) __attribute__((weak));
+
+static bool hw_enable_dmabuf(struct wl_display *display, int32_t fd) {
+    return fd >= 0 && hw_dmabuf_provider && hw_dmabuf_pixels && hw_dmabuf_provider(display, fd);
+}
+
+static void hw_surface_monitor(HwSurface *surface, struct HwOutput *output);
+
 static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
     if (!s->attached) return true;
     s->attached = false;
     if (!s->buffer) {
+        hw_surface_monitor(s, NULL);
         s->host->notify("detach", s->client, s->id, 0, 0, 0, 0, "", NULL, s->host->context);
         return true;
     }
@@ -305,8 +325,19 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
     s->buffer = NULL;
     struct wl_shm_buffer *shm = wl_shm_buffer_get(buffer);
     if (!shm) {
-        wl_resource_post_error(resource, WL_DISPLAY_ERROR_INVALID_OBJECT, "expected shared memory");
-        return false;
+        int32_t w, h;
+        bool alpha;
+        uint32_t *pixels = hw_dmabuf_pixels ? hw_dmabuf_pixels(s->host->display, buffer, &w, &h, &alpha) : NULL;
+        if (!pixels || w <= 0 || h <= 0 || w % s->scale || h % s->scale || (int64_t)w * h > INT32_MAX / 4) {
+            free(pixels);
+            wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SIZE, "unsupported buffer or scale");
+            return false;
+        }
+        HwView view = {pixels, (size_t)w * h};
+        s->host->notify("pixels", s->client, s->id, w, h, alpha, 0, "", &view, s->host->context);
+        free(pixels);
+        wl_buffer_send_release(buffer);
+        return true;
     }
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
     int32_t stride = wl_shm_buffer_get_stride(shm);
@@ -450,8 +481,11 @@ static void hw_wl_region_subtract_impl(struct wl_client *client, struct wl_resou
 }
 
 typedef struct HwOutput {
+    HwHost *host;
+    struct wl_list link, bindings;
+    struct wl_global *global;
     struct wl_listener destroyed;
-    int32_t x, y, width, height, scale;
+    int32_t x, y, width, height, scale, refresh;
     char name[32];
 } HwOutput;
 
@@ -467,19 +501,13 @@ static void hw_output_release(struct wl_client *c, struct wl_resource *r) {
 
 static const struct wl_output_interface hw_output_impl = {.release = hw_output_release};
 
-static void hw_output_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
-    HwOutput *output = data;
-    struct wl_resource *resource = wl_resource_create(client, &wl_output_interface, version, id);
-    if (!resource) {
-        wl_client_post_no_memory(client);
-        return;
-    }
-    wl_resource_set_implementation(resource, &hw_output_impl, output, NULL);
+static void hw_output_send(HwOutput *output, struct wl_resource *resource, bool initial) {
+    int version = wl_resource_get_version(resource);
     wl_output_send_geometry(resource, output->x, output->y, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Hilen", "Virtual", WL_OUTPUT_TRANSFORM_NORMAL);
-    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, output->width, output->height, 0);
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, output->width, output->height, output->refresh);
     if (version >= 2) {
         wl_output_send_scale(resource, output->scale);
-        if (version >= 4) {
+        if (initial && version >= 4) {
             wl_output_send_name(resource, output->name);
             wl_output_send_description(resource, "Hilen virtual display");
         }
@@ -487,10 +515,32 @@ static void hw_output_bind(struct wl_client *client, void *data, uint32_t versio
     }
 }
 
-static bool hw_output(struct wl_display *display, int32_t x, int32_t y, int32_t width, int32_t height, int32_t scale) {
+static void hw_output_unbind(struct wl_resource *resource) {
+    wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void hw_output_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    HwOutput *output = data;
+    struct wl_resource *resource = wl_resource_create(client, &wl_output_interface, version, id);
+    if (!resource) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    wl_list_insert(&output->bindings, wl_resource_get_link(resource));
+    wl_resource_set_implementation(resource, &hw_output_impl, output, hw_output_unbind);
+    hw_output_send(output, resource, true);
+    HwSurface *surface;
+    wl_list_for_each(surface, &output->host->surfaces, link) {
+        if (surface->output == output && wl_resource_get_client(surface->resource) == client)
+            wl_surface_send_enter(surface->resource, resource);
+    }
+}
+
+static bool hw_output(struct wl_display *display, int32_t x, int32_t y, int32_t width, int32_t height, int32_t scale, int32_t refresh) {
     HwOutput *output = calloc(1, sizeof *output);
     if (!output) return false;
     HwHost *host = hw_host(display);
+    output->host = host;
     snprintf(output->name, sizeof output->name, "Virtual-%u", ++host->output_count);
     if (!host->width) {
         host->scale = scale;
@@ -502,11 +552,104 @@ static bool hw_output(struct wl_display *display, int32_t x, int32_t y, int32_t 
     output->width = width;
     output->height = height;
     output->scale = scale;
-    if (!wl_global_create(display, &wl_output_interface, 4, output, hw_output_bind)) {
+    output->refresh = refresh;
+    wl_list_init(&output->bindings);
+    output->global = wl_global_create(display, &wl_output_interface, 4, output, hw_output_bind);
+    if (!output->global) {
         free(output);
         return false;
     }
     output->destroyed.notify = hw_output_gone;
+    wl_list_insert(host->outputs.prev, &output->link);
     wl_display_add_destroy_listener(display, &output->destroyed);
     return true;
+}
+
+static void hw_surface_monitor(HwSurface *surface, HwOutput *output) {
+    if (surface->output == output) return;
+    struct wl_client *client = wl_resource_get_client(surface->resource);
+    struct wl_resource *binding;
+    if (surface->output) {
+        wl_resource_for_each(binding, &surface->output->bindings) {
+            if (wl_resource_get_client(binding) == client)
+                wl_surface_send_leave(surface->resource, binding);
+        }
+    }
+    surface->output = output;
+    if (!output) return;
+    wl_resource_for_each(binding, &output->bindings) {
+        if (wl_resource_get_client(binding) == client)
+            wl_surface_send_enter(surface->resource, binding);
+    }
+    if (wl_resource_get_version(surface->resource) >= 6)
+        wl_surface_send_preferred_buffer_scale(surface->resource, output->scale);
+}
+
+static bool hw_surface_output_at(struct wl_display *display, uint64_t id, int64_t index) {
+    HwSurface *surface = hw_find(display, id);
+    if (!surface) return false;
+    HwOutput *output;
+    wl_list_for_each(output, &surface->host->outputs, link) {
+        if (index-- == 0) {
+            hw_surface_monitor(surface, output);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool hw_output_at(struct wl_display *display, int64_t index, int32_t x, int32_t y,
+                         int32_t width, int32_t height, int32_t scale, int32_t refresh) {
+    HwHost *host = hw_host(display);
+    HwOutput *output;
+    int64_t i = 0;
+    wl_list_for_each(output, &host->outputs, link) {
+        if (i++ != index) continue;
+        if (output->x == x && output->y == y && output->width == width &&
+            output->height == height && output->scale == scale && output->refresh == refresh) return true;
+        output->x = x;
+        output->y = y;
+        output->width = width;
+        output->height = height;
+        bool rescaled = output->scale != scale;
+        output->scale = scale;
+        output->refresh = refresh;
+        if (!index) {
+            host->width = width / scale;
+            host->height = height / scale;
+            host->scale = scale;
+        }
+        struct wl_resource *binding;
+        wl_resource_for_each(binding, &output->bindings) hw_output_send(output, binding, false);
+        if (rescaled) {
+            HwSurface *surface;
+            wl_list_for_each(surface, &host->surfaces, link) {
+                if (surface->output == output && wl_resource_get_version(surface->resource) >= 6)
+                    wl_surface_send_preferred_buffer_scale(surface->resource, scale);
+            }
+        }
+        return true;
+    }
+    return i == index && hw_output(display, x, y, width, height, scale, refresh);
+}
+
+static void hw_trim_outputs(struct wl_display *display, int64_t count) {
+    HwHost *host = hw_host(display);
+    HwOutput *output, *next;
+    wl_list_for_each_safe(output, next, &host->outputs, link) {
+        if (count-- > 0) continue;
+        HwSurface *surface;
+        wl_list_for_each(surface, &host->surfaces, link) {
+            if (surface->output == output) hw_surface_monitor(surface, NULL);
+        }
+        wl_global_destroy(output->global);
+        wl_list_remove(&output->link);
+        struct wl_resource *binding, *tmp;
+        wl_resource_for_each_safe(binding, tmp, &output->bindings) {
+            wl_resource_set_user_data(binding, NULL);
+            wl_list_remove(wl_resource_get_link(binding));
+            wl_list_init(wl_resource_get_link(binding));
+        }
+        hw_output_gone(&output->destroyed, NULL);
+    }
 }

@@ -18,6 +18,13 @@ Window {
 
     size -> gm.Size<I32> = gm.Size { width: hw_width(role) height: hw_height(role) }
 
+    set_parent(parent: Window) -> Result {
+        if not hw_set_parent(role, parent.role) {
+            return Err("expected two distinct open toplevels on one display")
+        }
+        Ok
+    }
+
     set_title(title: Text) -> Result {
         if not hw_set_title(role, title) {
             return Err("expected an open toplevel window")

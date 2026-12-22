@@ -67,3 +67,37 @@ test frame_regions {
     expect(not committed.input_region.contains(gm.Point { x: 12 y: 12 }))
     expect(committed.input_region.contains(gm.Point { x: 20 y: 20 }))
 }
+
+test pixel_lifetime {
+    name = "hilen-retained-pixels"
+    host = wayland.server(name)?
+    queue = host.compositor.clone()
+    previous: U64 = 0
+    for client = 0..2 {
+        display = wayland.client(Some(name.clone()))?
+        host.poll(200)?
+        pump(host, display)?
+        queue.dispatch
+        surface = display.bind_surface?
+        buffer = display.buffer(1, 1, false)?
+        for i = 0..32 {
+            buffer.write([U32(client * 32 + i)])?
+            surface.present(buffer)?
+            pump(host, display)?
+        }
+        surface.drop()
+        pump(host, display)?
+        observed = queue.next?.event.surface?
+        expect(observed.destroyed and observed.id != previous)
+        previous = observed.id
+        for i = 0..32 {
+            state = queue.next?.event.state
+            expect(state.image?.pixels[0] == U32(client * 32 + i))
+        }
+        gone = queue.next?.event
+        expect(gone.kind == Destroyed and gone.state.image?.pixels[0] == U32(client * 32 + 31))
+        expect(observed.state.image?.pixels[0] == U32(client * 32 + 31))
+        display.drop()
+        host.poll(200)?
+    }
+}

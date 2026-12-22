@@ -11,6 +11,27 @@ EventKind {
     CursorChanged
 }
 
+FrameSnapshot {
+    width: I32
+    height: I32
+    alpha: Bool
+    storage: SnapshotPixels
+}
+
+FrameSnapshot {
+    clone { hw_snapshot_retain(storage) }
+    drop { hw_snapshot_free(storage) }
+}
+
+SurfaceState {
+    image -> Image? {
+        frame = snapshot.clone() else {
+            return None
+        }
+        Some(Image { width: frame.width height: frame.height alpha: frame.alpha pixels: hw_copy(frame.storage) })
+    }
+}
+
 SurfaceState {
     parent_id: U64 = 0
     sibling_id: U64 = 0
@@ -18,16 +39,19 @@ SurfaceState {
     input_region: Region = Region { infinite: true }
     opaque_region: Region = Region {}
     position: gm.Point<I32> = gm.Point {}
+    window_geometry: gm.Rect<I32> = gm.Rect {}
     title: Text = ""
     app_id: Text = ""
     role: SurfaceRole = Plain
+    output_index: I32 = 0
+    layer_size: gm.Size<I32> = gm.Size {}
     anchors: I32 = 0
     exclusive_edge: I32 = 0
     exclusive_zone: I32 = 0
     layer: I32 = 0
     keyboard_mode: I32 = 0
     margins: [I32] = []
-    image: Image? = None
+    snapshot: FrameSnapshot? = None
     revision: I64 = 0
     damage: [gm.Rect<I32>] = []
     buffer_damage: [gm.Rect<I32>] = []

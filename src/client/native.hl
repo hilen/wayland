@@ -46,6 +46,15 @@ import C "wayland-client" <wayland-client.h> {
     wl_display_roundtrip(display: Connection) -> I32
     wl_display_flush(display: Connection) -> I32
     wl_display_dispatch(display: Connection) -> I32
+    wl_display_get_fd(display: Connection) -> I32
+    Inhibitor {
+        type: struct zwp_idle_inhibitor_v1
+        ownership: owned
+        drop: zwp_idle_inhibitor_v1_destroy
+    }
+    hw_inhibit(registry: Registry, name: U32, surface: NativeSurface) -> Inhibitor? {
+        lifetime: registry
+    }
     Callback {
         type: struct wl_callback
         ownership: owned
@@ -135,9 +144,10 @@ import C <wayland-client.h> {
     hw_width(role: WindowRole) -> I32
     hw_height(role: WindowRole) -> I32
     hw_set_title(role: WindowRole, title: Text) -> Bool
+    hw_set_parent(role: WindowRole, parent: WindowRole) -> Bool
 }
 
-import C <hw_input.h> <hw_data_client.h> {
+import C <hw_protocols.h> <hw_input.h> <hw_data_client.h> {
     NativeInput {
         type: struct HwInput
         ownership: owned
@@ -147,6 +157,7 @@ import C <hw_input.h> <hw_data_client.h> {
     hw_input(registry: Registry, name: U32, version: U32) -> NativeInput? {
         lifetime: registry
     }
+    hw_swipes(input: NativeInput, registry: Registry, name: U32, version: U32) -> Bool
     hw_watch(device: NativeInput, handler: (U32, U32, U32, U32, I32, I32, U32, I32, Text) -> Void) -> Bool {
         lifetime: device
         context: data

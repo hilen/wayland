@@ -63,3 +63,11 @@ still needs its own rendering, output scheduling and input device integration.
 
 See [event and lifetime tests](../tests/surfaces.hl) and
 [the independent client test server](../tests/interop/main.hl).
+
+## Window geometry and output changes
+
+- `SurfaceState.window_geometry` is the client rectangle in surface coordinates. It takes effect on commit. A zero size means the client has not supplied a rectangle. Window managers can size a window by its visible rectangle and still draw shadows from the full image.
+- A queued event retains its own pixel snapshot. A destroyed surface keeps its final state. Reading `state.image` copies the pixels into a Hilen image. Reuse that image while the revision stays the same.
+- `set_outputs` updates the advertised output list. `surface_output` associates a live surface with a zero-based output index and updates its preferred scale.
+- `poll_with` waits for Wayland traffic or activity on another descriptor. The caller handles the external events.
+- `enable_idle` registers idle inhibition. Use `inhibited` to check a surface. The compositor decides which surfaces are visible and whether to defer an idle action.

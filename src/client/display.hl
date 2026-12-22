@@ -152,3 +152,15 @@ watch_sync(callback: Callback) -> Result<Sync> {
     }
     Ok(Sync { callback: callback completion: completion })
 }
+
+Display {
+    descriptor = wl_display_get_fd(connection)
+
+    inhibit(surface: Surface) -> Result<Inhibitor> {
+        name = global_name("zwp_idle_inhibit_manager_v1", 1)?
+        item = hw_inhibit(registry, name, surface.handle) else {
+            return Err("cannot inhibit idle")
+        }
+        Ok(item)
+    }
+}

@@ -59,12 +59,26 @@ Server {
 }
 
 Server {
+    set_outputs(outputs: [Output]) -> Result {
+        if outputs.is_empty or outputs.any(a.bounds.width <= 0 or a.bounds.height <= 0 or a.scale <= 0 or a.refresh_mhz < 0) {
+            return Err("expected at least one output with positive dimensions and scale")
+        }
+        for i = 0..outputs.count {
+            bounds = outputs[i].bounds
+            if not hw_output_at(host, i, bounds.x, bounds.y, bounds.width, bounds.height, outputs[i].scale, outputs[i].refresh_mhz) {
+                return Err("cannot configure output {i}")
+            }
+        }
+        hw_trim_outputs(host, outputs.count)
+        Ok
+    }
+
     add_output(output: Output) -> Result {
         bounds = output.bounds
-        if bounds.width <= 0 or bounds.height <= 0 or output.scale <= 0 {
+        if bounds.width <= 0 or bounds.height <= 0 or output.scale <= 0 or output.refresh_mhz < 0 {
             return Err("output dimensions and scale must be positive")
         }
-        if not hw_output(host, bounds.x, bounds.y, bounds.width, bounds.height, output.scale) {
+        if not hw_output(host, bounds.x, bounds.y, bounds.width, bounds.height, output.scale, output.refresh_mhz) {
             return Err("cannot register a Wayland output")
         }
         Ok
@@ -94,6 +108,48 @@ Server {
         surface.require_live?
         if not hw_configure_window(host, surface.id, size.width, size.height, state.maximized, state.fullscreen, state.active, state.suspended, state.constrained) {
             return Err("cannot configure a toplevel window")
+        }
+        Ok
+    }
+}
+
+Server {
+    enable_idle -> Result {
+        if not hw_enable_idle(host) {
+            return Err("cannot register idle inhibition")
+        }
+        Ok
+    }
+
+    inhibited(surface: ServerSurface) = hw_inhibited(host, surface.id)
+
+    poll_with(descriptor: I32, timeout_ms: I32) -> Result {
+        if descriptor < 0 or timeout_ms < 0 {
+            return Err("invalid descriptor or timeout")
+        }
+        wl_display_flush_clients(host)
+        if hw_dispatch_with(wl_display_get_event_loop(host), descriptor, timeout_ms) < 0 {
+            return Err("cannot dispatch Wayland and device events")
+        }
+        wl_display_flush_clients(host)
+        Ok
+    }
+}
+
+Server {
+    enable_dmabuf(fd: I32) -> Result {
+        if not hw_enable_dmabuf(host, fd) {
+            return Err("cannot enable graphics buffer import")
+        }
+        Ok
+    }
+}
+
+Server {
+    surface_output(surface: ServerSurface, index: I64) -> Result {
+        surface.require_live?
+        if index < 0 or not hw_surface_output_at(host, surface.id, index) {
+            return Err("unknown surface or output")
         }
         Ok
     }

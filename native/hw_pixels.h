@@ -202,9 +202,36 @@ typedef struct HwView {
     size_t count;
 } HwView;
 
-static const uint32_t *hw_copy(HwView *view, size_t *count) {
-    *count = view->count;
-    return view->pixels;
+#include <stdatomic.h>
+
+struct HwSnapshot {
+    atomic_size_t references;
+    size_t count;
+    uint32_t pixels[];
+};
+
+static struct HwSnapshot *hw_snapshot(const HwView *view) {
+    if (!view || view->count > (SIZE_MAX - sizeof(struct HwSnapshot)) / sizeof(uint32_t)) return NULL;
+    size_t bytes = view->count * sizeof(uint32_t);
+    struct HwSnapshot *copy = malloc(sizeof *copy + bytes);
+    if (!copy) return NULL;
+    atomic_init(&copy->references, 1);
+    copy->count = view->count;
+    memcpy(copy->pixels, view->pixels, bytes);
+    return copy;
+}
+
+static void hw_snapshot_retain(struct HwSnapshot *copy) {
+    atomic_fetch_add_explicit(&copy->references, 1, memory_order_relaxed);
+}
+
+static void hw_snapshot_free(struct HwSnapshot *copy) {
+    if (atomic_fetch_sub_explicit(&copy->references, 1, memory_order_acq_rel) == 1) free(copy);
+}
+
+static const uint32_t *hw_copy(const struct HwSnapshot *copy, size_t *count) {
+    *count = copy->count;
+    return copy->pixels;
 }
 
 #include <poll.h>

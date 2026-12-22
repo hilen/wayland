@@ -32,6 +32,9 @@ InputKind {
     TextAction
     Language
     PreeditHint
+    SwipeBegin
+    SwipeUpdate
+    SwipeEnd
 }
 
 InputEvent {
@@ -114,9 +117,17 @@ Display {
             device = hw_input(registry, item.name, version) else {
                 return Err("cannot bind the seat")
             }
+            for global in catalog.entries {
+                if global.interface == "zwp_pointer_gestures_v1" {
+                    if not hw_swipes(device, registry, global.name, global.negotiate(3)?) {
+                        return Err("cannot bind pointer gestures")
+                    }
+                    break
+                }
+            }
             events = Heap.new(InputQueue {})
             inbox = events.weak
-            types: [InputKind] = [PointerEntered PointerLeft PointerMoved Button Scroll Focused Blurred Key Modifiers TouchDown TouchMotion TouchUp TouchCancel RepeatInfo KeymapError PointerWarped ScrollSource ScrollStop ScrollSteps Wheel120 ScrollDirection TouchShape TouchOrientation EndFrame TextEntered TextLeft Preedit InsertText DeleteText TextDone TextAction Language PreeditHint]
+            types: [InputKind] = [PointerEntered PointerLeft PointerMoved Button Scroll Focused Blurred Key Modifiers TouchDown TouchMotion TouchUp TouchCancel RepeatInfo KeymapError PointerWarped ScrollSource ScrollStop ScrollSteps Wheel120 ScrollDirection TouchShape TouchOrientation EndFrame TextEntered TextLeft Preedit InsertText DeleteText TextDone TextAction Language PreeditHint SwipeBegin SwipeUpdate SwipeEnd]
             handler: (U32, U32, U32, U32, I32, I32, U32, I32, Text) -> Void = fn(kind: U32, id: U32, serial: U32, time: U32, x: I32, y: I32, code: U32, value: I32, text: Text) {
                 queue = inbox.clone()
                 position: gm.Point = gm.Point { x: F32(x) / 256 y: F32(y) / 256 }

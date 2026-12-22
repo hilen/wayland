@@ -63,3 +63,78 @@ test seat_events {
     expect(input.next?.kind == PointerLeft)
     expect(input.next?.kind == Blurred)
 }
+
+test separate_focus_and_layout {
+    name = "hilen-independent-seat"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    one = display.bind_surface?
+    two = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    first = queue.next?.event.surface?
+    expect(first.client.pid > 0)
+    second = queue.next?.event.surface?
+    host.set_keymap(["us" "ru"], "ctrl:nocaps")?
+    host.pointer_focus(Some(first), gm.Point {})?
+    host.keyboard_focus(Some(second))?
+    host.set_layout(1)?
+    host.motion(10, gm.Point { x: 4 })?
+    host.key(11, 30, true)?
+    host.key(12, 30, false)?
+    host.pointer_focus(None, gm.Point {})?
+    host.set_layout(0)?
+    host.key(13, 30, true)?
+    host.key(14, 30, false)?
+    pump(host, display)?
+    motions = 0
+    letters = ""
+    while true {
+        event = input.next else {
+            break
+        }
+        expect(event.kind != Blurred)
+        if event.kind == PointerMoved {
+            expect(event.surface_id == one.id)
+            motions++
+        } else if event.kind == Key and event.pressed {
+            expect(event.surface_id == two.id)
+            letters += event.text
+        }
+    }
+    expect(motions == 1 and letters == "фa")
+}
+
+test pointer_swipes {
+    host = wayland.server("pointer-swipes")?
+    host.enable_swipes?
+    display = wayland.client(Some("pointer-swipes"))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    window = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.pointer_focus(Some(target), gm.Point {})?
+    host.swipe_begin(1, 4)?
+    host.swipe_update(20, gm.Point { x: 2.25 y: -3.5 })?
+    host.swipe_end(25, true)?
+    pump(host, display)?
+    expect(input.next?.kind == RepeatInfo)
+    expect(input.next?.kind == PointerEntered)
+    start = input.next?
+    change = input.next?
+    end = input.next?
+    expect(start.kind == SwipeBegin and start.code == 4 and start.surface_id == window.id)
+    expect(change.kind == SwipeUpdate and change.point.x == 2.25 and change.point.y == -3.5)
+    expect(end.kind == SwipeEnd and end.value == 1 and end.time == 25)
+}

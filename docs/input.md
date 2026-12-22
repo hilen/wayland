@@ -78,3 +78,9 @@ The sender can have up to eight pending writes per exchange.
 
 The [transfer tests](../tests/data.hl) use a private socket. They exercise
 two clients, binary data, a large transfer and early disconnection.
+
+## Independent focus and swipes
+
+Use `pointer_focus` and `keyboard_focus` to change the two targets independently. Pass `None` to clear one target. The combined `focus` call remains available.
+
+Call `enable_swipes` before clients connect to advertise swipe gestures. Begin a swipe with a finger count, send updates as deltas and end it with a cancellation flag. See the [seat and swipe tests](../tests/input.hl).

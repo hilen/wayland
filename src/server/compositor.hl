@@ -2,6 +2,7 @@ import std.thread
 
 Client {
     id: U64
+    pid: I32 = 0
     status: Atomic<Bool>
     listeners: Weak<Listeners>
 }
@@ -18,19 +19,19 @@ Client {
 }
 
 SurfaceLife {
-    destroyed: Bool = false
     current: SurfaceState = SurfaceState {}
 }
 
 ServerSurface {
     id: U64
     client: Client
+    gone: Atomic<Bool> = Atomic.new(false)
     life: Mutex<SurfaceLife>
     scene: Weak<Scene>
 }
 
 ServerSurface {
-    destroyed = life.load.destroyed
+    destroyed = gone.load
 
     state = life.load.current
 
@@ -96,7 +97,8 @@ Scene {
     clients: [U64: Client] = [:]
     surfaces: [U64: ServerSurface] = [:]
     buffer_damage: [U64: [gm.Rect<I32>]] = [:]
-    staged: [U64: SurfaceState] = [:]
+    geometry: [U64: gm.Rect<I32>] = [:]
+    staged: [U64: FrameSnapshot?] = [:]
     cached: [U64: SurfaceState] = [:]
     pending: [U64: [gm.Rect<I32>]] = [:]
     inputs: [U64: Region] = [:]
@@ -117,7 +119,7 @@ Scene {
 
     receive(owner: Weak<Scene>, action: Text, client_id: U64, id: U64, x: I32, y: I32, width: I32, height: I32, detail: Text, view: FrameView) {
         if action == "connect" {
-            peer = Client { id: client_id status: Atomic.new(true) listeners: listeners.weak }
+            peer = Client { id: client_id pid: x status: Atomic.new(true) listeners: listeners.weak }
             clients[client_id] = peer.clone()
             emit(Event { kind: Connected client: peer })
             return
@@ -155,12 +157,28 @@ Scene {
             }
             return
         }
+        if action == "geometry" {
+            geometry[id] = gm.rect<I32>(x, y, width, height)
+            return
+        }
         if action == "buffer_damage" {
             buffer_damage[id].append(gm.rect<I32>(x, y, width, height))
             return
         }
         if action == "damage" {
             pending[id].append(gm.rect<I32>(x, y, width, height))
+            return
+        }
+        if action == "pixels" or action == "detach" {
+            if action == "pixels" {
+                storage = hw_snapshot(view) else {
+                    staged[id] = None
+                    return
+                }
+                staged[id] = Some(FrameSnapshot { width: x height: y alpha: width == 1 storage: storage })
+            } else {
+                staged[id] = None
+            }
             return
         }
         surface = surfaces[id].clone()
@@ -173,16 +191,6 @@ Scene {
         }
         if action == "hide_cursor" {
             emit(Event { kind: CursorChanged client: surface.client.clone() })
-            return
-        }
-        if action == "pixels" or action == "detach" {
-            value = cached.get(id).value_or(life.current.clone())
-            if action == "pixels" {
-                value.image = Some(Image { width: x height: y alpha: width == 1 pixels: hw_copy(view) })
-            } else {
-                value.image = None
-            }
-            staged[id] = value
             return
         }
         if action == "position" or action == "stack" or action == "unparent" {
@@ -207,6 +215,9 @@ Scene {
                 cached[id].above = life.current.above
             }
             surface.life.store(life)
+            if not cached.contains(id) and surface.state.revision > 0 {
+                emit(Event { kind: Redraw client: surface.client.clone() state: surface.state surface: Some(surface) })
+            }
             return
         }
         if action == "request" {
@@ -222,11 +233,17 @@ Scene {
                 life.current.role = Toplevel
             } else if action == "popup" {
                 life.current.role = Popup
+                life.current.parent_id = client_id
                 life.current.position = gm.Point { x: x y: y }
+            } else if action == "parent" {
+                life.current.parent_id = client_id
             } else if action == "panel" {
                 life.current.role = LayerSurface
                 life.current.title = detail
                 life.current.layer = x
+                life.current.output_index = y
+            } else if action == "layer_size" {
+                life.current.layer_size = gm.Size { width: x height: y }
             } else if action == "layer" {
                 life.current.layer = width
                 life.current.exclusive_edge = height
@@ -238,26 +255,34 @@ Scene {
                 life.current.margins = [x y width height]
             }
             surface.life.store(life)
+            if (action == "title" or action == "app" or action == "parent") and surface.state.revision > 0 {
+                emit(Event { kind: Redraw client: surface.client.clone() state: surface.state surface: Some(surface) })
+            }
             return
         }
         kind: EventKind = Committed
         if action == "destroy" {
-            life.destroyed = true
+            surface.gone.store(true)
             surfaces.remove(id)
             pending.remove(id)
             buffer_damage.remove(id)
             cached.remove(id)
             staged.remove(id)
+            geometry.remove(id)
             kind = Destroyed
         } else if action == "apply" {
             life.current = cached[id].clone()
             cached.remove(id)
         } else {
             if staged.contains(id) {
-                life.current.image = staged[id].image.clone()
+                life.current.snapshot = staged[id].clone()
                 staged.remove(id)
             } else if cached.contains(id) {
                 life.current = cached[id].clone()
+            }
+            if geometry.contains(id) {
+                life.current.window_geometry = geometry[id].clone()
+                geometry.remove(id)
             }
             if inputs.contains(id) {
                 life.current.input_region = inputs[id].clone()

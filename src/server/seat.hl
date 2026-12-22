@@ -1,3 +1,13 @@
+check_keymap(layouts: [Text], options: Text) -> Result {
+    if layouts.is_empty or layouts.count > 4 or layouts.any(a.is_empty or a.contains(",")) {
+        return Err("expected one to four keyboard layouts")
+    }
+    if not hw_check_keymap(layouts.join(","), options, U32(layouts.count)) {
+        return Err("cannot build keyboard map for {layouts}")
+    }
+    Ok
+}
+
 fixed_coordinate(value: F32) -> Result<I32> {
     if not (value >= -8388608 and value < 8388608) {
         return Err("coordinate outside Wayland fixed point range")
@@ -6,6 +16,53 @@ fixed_coordinate(value: F32) -> Result<I32> {
 }
 
 Server {
+    set_keymap(layouts: [Text], options: Text) -> Result {
+        if layouts.is_empty or layouts.count > 4 or layouts.any(a.is_empty or a.contains(",")) {
+            return Err("expected one to four keyboard layouts")
+        }
+        if not hw_set_keymap(host, layouts.join(","), options, U32(layouts.count)) {
+            return Err("cannot build keyboard map")
+        }
+        Ok
+    }
+
+    set_layout(index: U32) -> Result {
+        if not hw_set_layout(host, index) {
+            return Err("unknown keyboard layout")
+        }
+        Ok
+    }
+
+    pointer_focus(surface: ServerSurface?, at: gm.Point) -> Result {
+        id: U64 = 0
+        surface {
+            Some(target) {
+                target.require_live?
+                id = target.id
+            }
+            None {}
+        }
+        if not hw_pointer_focus(host, id, fixed_coordinate(at.x)?, fixed_coordinate(at.y)?) {
+            return Err("cannot change pointer focus")
+        }
+        Ok
+    }
+
+    keyboard_focus(surface: ServerSurface?) -> Result {
+        id: U64 = 0
+        surface {
+            Some(target) {
+                target.require_live?
+                id = target.id
+            }
+            None {}
+        }
+        if not hw_keyboard_focus(host, id) {
+            return Err("cannot change keyboard focus")
+        }
+        Ok
+    }
+
     focus(surface: ServerSurface, at: gm.Point) -> Result {
         surface.require_live?
         if not hw_focus(host, surface.id, fixed_coordinate(at.x)?, fixed_coordinate(at.y)?) {
@@ -141,6 +198,41 @@ Server {
     preedit(text: Text) -> Result {
         if not hw_text_send(host, text, true) {
             return Err("no focused text input or text exceeds 4000 bytes")
+        }
+        Ok
+    }
+}
+
+Server {
+    enable_swipes -> Result {
+        if not hw_enable_swipes(host) {
+            return Err("cannot register swipe gestures")
+        }
+        Ok
+    }
+
+    swipe_begin(time: U32, fingers: I32) -> Result {
+        if fingers <= 0 or not hw_send_swipe(host, time, 0, fingers, 0) {
+            return Err("invalid finger count or missing pointer focus")
+        }
+        Ok
+    }
+
+    swipe_update(time: U32, delta: gm.Point) -> Result {
+        if not hw_send_swipe(host, time, 1, fixed_coordinate(delta.x)?, fixed_coordinate(delta.y)?) {
+            return Err("no swipe target")
+        }
+        Ok
+    }
+
+    swipe_end(time: U32, cancelled: Bool) -> Result {
+        flag: I32 = if cancelled {
+            1
+        } else {
+            0
+        }
+        if not hw_send_swipe(host, time, 2, flag, 0) {
+            return Err("no swipe target")
         }
         Ok
     }

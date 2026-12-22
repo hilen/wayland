@@ -101,6 +101,7 @@ static bool hw_shell_commit(HwSurface *s) {
                 return false;
             }
             s->host->notify("layer", s->client, s->id, s->anchors, s->exclusive, s->layer_id, edge, "", NULL, s->host->context);
+            hw_metadata(s, "layer_size", "", s->desired_w, s->desired_h);
         }
         if (!s->configure) {
             int32_t w = s->layer || s->popup ? (s->desired_w ? s->desired_w : s->output_w) : 0;
@@ -146,7 +147,17 @@ static void hw_size_hint(struct wl_client *c, struct wl_resource *r, int32_t w, 
 }
 
 static void hw_parent(struct wl_client *c, struct wl_resource *r, struct wl_resource *parent) {
-    if (parent == r) wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "window cannot parent itself");
+    HwSurface *s = wl_resource_get_user_data(r);
+    HwSurface *owner = parent ? wl_resource_get_user_data(parent) : NULL;
+    if (!s) return;
+    for (HwSurface *p = owner; p; p = hw_find(s->host->display, p->parent)) {
+        if (p == s) {
+            wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_PARENT, "cyclic window parent");
+            return;
+        }
+    }
+    s->parent = owner ? owner->id : 0;
+    s->host->notify("parent", s->parent, s->id, 0, 0, 0, 0, "", NULL, s->host->context);
 }
 
 static void hw_request(struct wl_resource *r, const char *request, int32_t detail) {
@@ -203,7 +214,7 @@ static void hw_place_popup(HwSurface *s, HwPosition *p) {
     s->popup_y = hw_position_axis(p, true, s->host->height);
     s->desired_w = p->width;
     s->desired_h = p->height;
-    hw_metadata(s, "popup", "", s->popup_x, s->popup_y);
+    s->host->notify("popup", s->parent, s->id, s->popup_x, s->popup_y, 0, 0, "", NULL, s->host->context);
 }
 
 static void hw_popup_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *positioner, uint32_t token) {
@@ -235,7 +246,12 @@ static void hw_popup(struct wl_client *c, struct wl_resource *r, uint32_t id, st
 }
 
 static void hw_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
-    if (w < 1 || h < 1) wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "invalid geometry");
+    if (w < 1 || h < 1) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "invalid geometry");
+        return;
+    }
+    HwSurface *s = wl_resource_get_user_data(r);
+    if (s) s->host->notify("geometry", s->client, s->id, x, y, w, h, "", NULL, s->host->context);
 }
 
 static const struct xdg_surface_interface hw_xdg_impl = {
@@ -296,7 +312,10 @@ static void hw_layer_popup(struct wl_client *c, struct wl_resource *r, struct wl
     HwSurface *s = wl_resource_get_user_data(popup);
     HwSurface *owner = wl_resource_get_user_data(r);
     if (!s || !owner || s->parent) wl_resource_post_error(r, 0, "invalid popup parent");
-    else s->parent = owner->id;
+    else {
+        s->parent = owner->id;
+        hw_place_popup(s, &s->position);
+    }
 }
 static void hw_change_layer(struct wl_client *c, struct wl_resource *r, uint32_t layer) {
     HwSurface *s = wl_resource_get_user_data(r);
@@ -325,9 +344,17 @@ static void hw_get_layer(struct wl_client *c, struct wl_resource *r, uint32_t id
     s->output_h = screen ? screen->height / screen->scale : s->host->height;
     s->layer_id = layer;
     s->layer = hw_versioned(wl_resource_get_version(r), c, &zwlr_layer_surface_v1_interface, id, &hw_layer_impl, s, hw_role_gone);
-    hw_metadata(s, "panel", name, layer, 0);
+    int32_t index = 0;
+    if (screen) {
+        HwOutput *candidate;
+        wl_list_for_each(candidate, &s->host->outputs, link) {
+            if (candidate == screen) break;
+            index++;
+        }
+    }
+    hw_metadata(s, "panel", name, layer, index);
 }
-static const struct zwlr_layer_shell_v1_interface hw_layers_impl = {.get_layer_surface = hw_get_layer};
+static const struct zwlr_layer_shell_v1_interface hw_layers_impl = {.get_layer_surface = hw_get_layer, .destroy = hw_destroy};
 
 static void hw_layers_bind(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
     hw_versioned(version, c, &zwlr_layer_shell_v1_interface, id, &hw_layers_impl, data, NULL);
@@ -465,6 +492,13 @@ static bool hw_ready(HwWindow *w) { return w->ready && !w->closed; }
 static bool hw_closed(HwWindow *w) { return w->closed; }
 static int32_t hw_width(HwWindow *w) { return w->width; }
 static int32_t hw_height(HwWindow *w) { return w->height; }
+static bool hw_set_parent(HwWindow *w, HwWindow *parent) {
+    if (!w->top || !parent->top || w == parent || w->closed || parent->closed ||
+        wl_proxy_get_display((struct wl_proxy *)w->top) != wl_proxy_get_display((struct wl_proxy *)parent->top)) return false;
+    xdg_toplevel_set_parent(w->top, parent->top);
+    return true;
+}
+
 static bool hw_set_title(HwWindow *w, const char *title) {
     if (!w->top || w->closed) return false;
     xdg_toplevel_set_title(w->top, title);

@@ -21,9 +21,10 @@ The Hilen server and client support these interface versions.
   and explicit exclusive edges.
 - Text input v3 up to interface version 2. The server also accepts v1.
 
-The implementation uses Linux shared memory. It does not import graphics
-processor buffers or provide a renderer, a display backend, a window
-manager or a system input method. A client must check optional globals
+Shared memory works without a graphics backend. A compositor that supplies
+native buffer import and pixel callbacks can call `enable_dmabuf` with its
+renderer descriptor. The call fails if the provider is unavailable.
+The compositor supplies its own renderer and display backend. A client must check optional globals
 before using them. A failed operation returns a Hilen error. After a
 fatal protocol error, discard the connection and create a new one.
 
@@ -59,7 +60,7 @@ protocol callbacks and own native storage. Applications use the Hilen
 objects. The generated tables are checked in, so normal builds do not
 run a protocol scanner.
 
-`make protocols` regenerates the shell and text input header. Set
+`make protocols` regenerates the shell, text input, pointer gesture and idle inhibition header. Set
 `SCANNER`, `XDG_SHELL`, `LAYER_SHELL` and `PROTOCOL_DIR` when discovery
 cannot find the installed scanner and protocol descriptions.
 

@@ -3,6 +3,8 @@ XDG_SHELL ?= $(firstword $(wildcard $(shell pkg-config --variable=pkgdatadir way
 LAYER_SHELL ?= $(firstword $(wildcard $(shell pkg-config --variable=pkgdatadir wlr-protocols 2>/dev/null)/unstable/wlr-layer-shell-unstable-v1.xml /usr/share/wlr-protocols/unstable/wlr-layer-shell-unstable-v1.xml /nix/store/*-source/protocols/wlr-layer-shell-unstable-v1.xml))
 PROTOCOL_DIR ?= $(abspath $(dir $(XDG_SHELL))/../..)
 TEXT_INPUTS = $(PROTOCOL_DIR)/unstable/text-input/text-input-unstable-v1.xml $(PROTOCOL_DIR)/unstable/text-input/text-input-unstable-v3.xml
+POINTER_GESTURES = $(PROTOCOL_DIR)/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml
+IDLE_INHIBIT = $(PROTOCOL_DIR)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 
 .PHONY: test
 test:
@@ -13,7 +15,7 @@ test:
 protocols:
 	@test -n "$(SCANNER)" && test -f "$(XDG_SHELL)" && test -f "$(LAYER_SHELL)" || { echo "Set SCANNER, XDG_SHELL and LAYER_SHELL"; exit 1; }
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
-	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS); do \
+	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS) $(POINTER_GESTURES) $(IDLE_INHIBIT); do \
 		for side in client-header server-header; do \
 			$(SCANNER) "$$side" < "$$xml" > "$$tmp/side"; \
 			sed '/^\s*\/\*\*/,/\*\//d' "$$tmp/side" >> "$$tmp/all"; \

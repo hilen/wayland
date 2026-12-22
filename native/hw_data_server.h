@@ -187,7 +187,7 @@ static void hw_set_selection(struct wl_client *c, struct wl_resource *device, st
 static void hw_start_drag(struct wl_client *c, struct wl_resource *device, struct wl_resource *source,
                           struct wl_resource *origin, struct wl_resource *icon, uint32_t serial) {
     HwHost *h = wl_resource_get_user_data(device);
-    HwSurface *s = hw_find(h->display, h->focus);
+    HwSurface *s = hw_find(h->display, h->pointer_focus);
     if (!source) return;
     HwSource *src = wl_resource_get_user_data(source);
     if (!s || s->resource != origin || !h->button_serial || serial != h->button_serial ||

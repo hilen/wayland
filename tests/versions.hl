@@ -163,3 +163,30 @@ test modern_text {
         }
     }
 }
+
+test resize_virtual_outputs {
+    name = "hilen-grid"
+    host = wayland.server(name)?
+    full = wayland.Output { bounds: gm.rect<I32>(0, 0, 800, 600) }
+    host.set_outputs([full.clone()])?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    outputs = display.bind_outputs?
+    pump(host, display)?
+    expect(outputs[0].snapshot?.bounds.width == 800)
+    host.set_outputs([
+        wayland.Output { bounds: gm.rect<I32>(0, 0, 400, 600) refresh_mhz: 120000 }
+        wayland.Output { bounds: gm.rect<I32>(400, 0, 400, 600) }
+    ])?
+    pump(host, display)?
+    expect(outputs[0].snapshot?.bounds.width == 400)
+    expect(outputs[0].snapshot?.refresh_mhz == 120000)
+    both = display.bind_outputs?
+    pump(host, display)?
+    expect(both.count == 2 and both[1].snapshot?.bounds.x == 400)
+    host.set_outputs([full])?
+    pump(host, display)?
+    expect(display.bind_outputs?.count == 1)
+    expect(both[0].snapshot?.bounds.width == 800)
+}

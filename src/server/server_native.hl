@@ -1,6 +1,14 @@
-import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_sub.h> <hw_seat.h> <hw_data_server.h> <hw_text.h> {
+import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_sub.h> <hw_seat.h> <hw_data_server.h> <hw_text.h> <hw_idle.h> {
+    hw_enable_dmabuf(display: Host, fd: I32) -> Bool
+    hw_enable_idle(display: Host) -> Bool
+    hw_inhibited(display: Host, id: U64) -> Bool
+    hw_dispatch_with(loop: EventLoop, fd: I32, timeout: I32) -> I32
     FrameView = struct HwView *
-        hw_copy(view: FrameView) -> [U32] {
+    SnapshotPixels = struct HwSnapshot *
+    hw_snapshot_retain(copy: SnapshotPixels)
+    hw_snapshot_free(copy: SnapshotPixels)
+    hw_snapshot(view: FrameView) -> SnapshotPixels?
+    hw_copy(view: SnapshotPixels) -> [U32] {
         length: count
         ownership: borrowed
     }
@@ -20,7 +28,14 @@ import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h>
     hw_drag_to(display: Host, id: U64, time: U32, x: I32, y: I32) -> Bool
     hw_end_drag(display: Host, deliver: Bool) -> Bool
     hw_seat(display: Host) -> Bool
+    hw_enable_swipes(display: Host) -> Bool
+    hw_send_swipe(display: Host, time: U32, kind: I32, x: I32, y: I32) -> Bool
     hw_focus(display: Host, id: U64, x: I32, y: I32) -> Bool
+    hw_pointer_focus(display: Host, id: U64, x: I32, y: I32) -> Bool
+    hw_keyboard_focus(display: Host, id: U64) -> Bool
+    hw_set_keymap(display: Host, layouts: Text, options: Text, count: U32) -> Bool
+    hw_check_keymap(layouts: Text, options: Text, count: U32) -> Bool
+    hw_set_layout(display: Host, index: U32) -> Bool
     hw_pointer_event(display: Host, kind: I32, time: U32, x: I32, y: I32) -> Bool
     hw_wheel(display: Host, time: U32, horizontal: Bool, steps: I32, inverted: Bool) -> Bool
     hw_repeat_key(display: Host, time: U32, code: U32) -> Bool
@@ -31,7 +46,10 @@ import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h>
     hw_configure_window(display: Host, id: U64, width: I32, height: I32, maximized: Bool, fullscreen: Bool, active: Bool, suspended: Bool, constrained: U32) -> Bool
     hw_configure(display: Host, id: U64, width: I32, height: I32) -> Bool
     hw_close(display: Host, id: U64) -> Bool
-    hw_output(display: Host, x: I32, y: I32, width: I32, height: I32, scale: I32) -> Bool
+    hw_output(display: Host, x: I32, y: I32, width: I32, height: I32, scale: I32, refresh: I32) -> Bool
+    hw_surface_output_at(display: Host, id: U64, index: I64) -> Bool
+    hw_output_at(display: Host, index: I64, x: I32, y: I32, width: I32, height: I32, scale: I32, refresh: I32) -> Bool
+    hw_trim_outputs(display: Host, count: I64)
     hw_start(display: Host, notify: (Text, U64, U64, I32, I32, I32, I32, Text, FrameView) -> Void) -> Bool {
         lifetime: display
         context: data

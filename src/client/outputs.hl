@@ -37,6 +37,7 @@ Display {
                     if flags % 2 == 1 {
                         state = info.clone()
                         state.pending.bounds.size = gm.Size { width: width height: height }
+                        state.pending.refresh_mhz = refresh
                     }
                 }
                 done: fn(source: NativeOutput) {

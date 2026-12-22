@@ -53,13 +53,16 @@ test popup_role {
     parent.present(buffer)?
     pump(host, display)?
     queue = host.compositor.clone()
-    expect(queue.dispatch == 4)
+    peer = queue.next?
+    owner = queue.next?.event.surface?
+    expect(queue.dispatch == 2)
     child = display.popup(parent, gm.rect<I32>(3, 5, 6, 8))?
     pump(host, display)?
     expect(child.ready and child.position.x == 3 and child.position.y == 5)
     expect(child.size.width == 6 and child.size.height == 8)
     popup = queue.next?.event.surface?
     expect(popup.state.role == Popup)
+    expect(popup.state.parent_id == owner.id)
     host.close(popup)?
     pump(host, display)?
     expect(child.closed)
@@ -83,6 +86,7 @@ test panel_output {
     peer = queue.next?
     creation = queue.next?
     state = queue.next?.event.state
+    expect(state.output_index == 1)
     expect(state.keyboard_mode == 1 and state.margins[0] == 4)
     expect(state.exclusive_zone == 28)
 }
@@ -113,4 +117,28 @@ test window_controls {
     pump(host, display)?
     resize = queue.next?.event
     expect(resize.request == "resize" and resize.argument == 10)
+}
+
+test panel_disconnect {
+    host = wayland.server("hilen-panel-disconnect")?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 640, 480) })?
+    display = wayland.client(Some("hilen-panel-disconnect"))?
+    host.poll(200)?
+    pump(host, display)?
+    for i = 0..1 {
+        panel = display.panel(wayland.Panel { name: "bar" height: 24 })?
+        pump(host, display)?
+        queue = host.compositor.clone()
+        connection = queue.next?
+        owner = queue.next?.event.surface?
+        initial = queue.next?
+        popup = display.popup(panel, gm.rect<I32>(6, 24, 80, 60))?
+        pump(host, display)?
+        surface = queue.next?.event.surface?
+        expect(surface.state.role == Popup and surface.state.parent_id == owner.id)
+    }
+    pump(host, display)?
+    test_window = display.window("Still connected", "test")?
+    pump(host, display)?
+    expect(test_window.ready)
 }

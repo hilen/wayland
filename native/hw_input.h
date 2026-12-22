@@ -6,6 +6,9 @@ typedef void (*HwInputNotify)(uint32_t, uint32_t, uint32_t, uint32_t, int32_t, i
 typedef struct HwInput {
     struct wl_seat *seat;
     struct wl_pointer *pointer;
+    struct zwp_pointer_gestures_v1 *gestures;
+    struct zwp_pointer_gesture_swipe_v1 *swipe;
+    uint32_t swipe_id;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
     struct xkb_state *keys;
@@ -18,7 +21,8 @@ enum HwInputKind {
     HW_ENTER, HW_LEAVE, HW_MOTION, HW_BUTTON, HW_AXIS, HW_FOCUS, HW_BLUR, HW_KEY, HW_MODIFIERS,
     HW_DOWN, HW_MOVE, HW_UP, HW_CANCEL, HW_REPEAT, HW_KEYMAP_ERROR,
     HW_WARP, HW_SOURCE, HW_STOP, HW_DISCRETE, HW_VALUE120, HW_DIRECTION, HW_SHAPE, HW_ORIENTATION, HW_FRAME,
-    HW_TEXT_ENTER, HW_TEXT_LEAVE, HW_PREEDIT, HW_INSERT, HW_DELETE, HW_DONE, HW_ACTION, HW_LANGUAGE, HW_HINT
+    HW_TEXT_ENTER, HW_TEXT_LEAVE, HW_PREEDIT, HW_INSERT, HW_DELETE, HW_DONE, HW_ACTION, HW_LANGUAGE, HW_HINT,
+    HW_SWIPE_BEGIN, HW_SWIPE_UPDATE, HW_SWIPE_END
 };
 
 static uint32_t hw_id(struct wl_surface *s) {
@@ -171,12 +175,44 @@ static const struct wl_touch_listener hw_touch_events = {
     .shape = hw_shape, .orientation = hw_orientation
 };
 
+static void hw_swipe_start(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t serial,
+                           uint32_t time, struct wl_surface *surface, uint32_t fingers) {
+    HwInput *i = data;
+    i->swipe_id = hw_id(surface);
+    i->notify(HW_SWIPE_BEGIN, i->swipe_id, serial, time, 0, 0, fingers, 0, "", i->context);
+}
+static void hw_swipe_delta(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t time, wl_fixed_t dx, wl_fixed_t dy) {
+    HwInput *i = data;
+    i->notify(HW_SWIPE_UPDATE, i->swipe_id, 0, time, dx, dy, 0, 0, "", i->context);
+}
+static void hw_swipe_finish(void *data, struct zwp_pointer_gesture_swipe_v1 *swipe, uint32_t serial, uint32_t time, int32_t cancelled) {
+    HwInput *i = data;
+    i->notify(HW_SWIPE_END, i->swipe_id, serial, time, 0, 0, 0, cancelled, "", i->context);
+    i->swipe_id = 0;
+}
+static const struct zwp_pointer_gesture_swipe_v1_listener hw_swipe_events = {
+    .begin = hw_swipe_start, .update = hw_swipe_delta, .end = hw_swipe_finish
+};
+
+static bool hw_swipes(HwInput *i, struct wl_registry *registry, uint32_t name, uint32_t version) {
+    i->gestures = wl_registry_bind(registry, name, &zwp_pointer_gestures_v1_interface, version);
+    return i->gestures != NULL;
+}
+
 static void hw_caps(void *data, struct wl_seat *seat, uint32_t caps) {
     HwInput *i = data;
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !i->pointer) {
         i->pointer = wl_seat_get_pointer(seat);
         if (i->pointer) wl_pointer_add_listener(i->pointer, &hw_pointer_events, i);
+        if (i->pointer && i->gestures) {
+            i->swipe = zwp_pointer_gestures_v1_get_swipe_gesture(i->gestures, i->pointer);
+            if (i->swipe) zwp_pointer_gesture_swipe_v1_add_listener(i->swipe, &hw_swipe_events, i);
+        }
     } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && i->pointer) {
+        if (i->swipe_id && i->notify) hw_swipe_finish(i, i->swipe, 0, 0, 1);
+        if (i->pointer_id && i->notify) hw_leave(i, i->pointer, 0, NULL);
+        if (i->swipe) zwp_pointer_gesture_swipe_v1_destroy(i->swipe);
+        i->swipe = NULL;
         if (wl_pointer_get_version(i->pointer) >= 3) wl_pointer_release(i->pointer);
         else wl_pointer_destroy(i->pointer);
         i->pointer = NULL;
@@ -186,6 +222,7 @@ static void hw_caps(void *data, struct wl_seat *seat, uint32_t caps) {
         i->keyboard = wl_seat_get_keyboard(seat);
         if (i->keyboard) wl_keyboard_add_listener(i->keyboard, &hw_keyboard_events, i);
     } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && i->keyboard) {
+        if (i->keyboard_id && i->notify) hw_focus_out(i, i->keyboard, 0, NULL);
         if (wl_keyboard_get_version(i->keyboard) >= 3) wl_keyboard_release(i->keyboard);
         else wl_keyboard_destroy(i->keyboard);
         i->keyboard = NULL;
@@ -222,7 +259,12 @@ static bool hw_watch(HwInput *i, HwInputNotify notify, void *context) {
 }
 
 static void hw_input_free(HwInput *i) {
+    i->notify = NULL;
     hw_caps(i, i->seat, 0);
+    if (i->gestures) {
+        if (zwp_pointer_gestures_v1_get_version(i->gestures) >= 2) zwp_pointer_gestures_v1_release(i->gestures);
+        else wl_proxy_destroy((struct wl_proxy *)i->gestures);
+    }
     if (i->keys) xkb_state_unref(i->keys);
     if (wl_seat_get_version(i->seat) >= 5) wl_seat_release(i->seat);
     else wl_seat_destroy(i->seat);

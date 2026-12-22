@@ -89,3 +89,7 @@ accepts no points. An infinite input region restores the default.
 
 See [pixel tests](../tests/pixels.hl), [shell tests](../tests/shell.hl)
 and [version tests](../tests/versions.hl).
+
+## Idle inhibition
+
+When the compositor advertises the idle inhibition manager, `display.inhibit(surface)` returns an inhibitor. Keep it while the surface needs to stay awake. Drop it to release the request. The compositor decides whether a hidden surface can inhibit idle actions.
