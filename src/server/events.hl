@@ -40,6 +40,8 @@ SurfaceState {
     opaque_region: Region = Region {}
     position: gm.Point<I32> = gm.Point {}
     window_geometry: gm.Rect<I32> = gm.Rect {}
+    viewport_source: gm.Rect<I32> = gm.Rect {}
+    viewport_destination: gm.Size<I32> = gm.Size {}
     title: Text = ""
     app_id: Text = ""
     role: SurfaceRole = Plain

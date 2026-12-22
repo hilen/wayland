@@ -45,6 +45,10 @@ typedef struct HwSurface {
     HwPosition position;
     int32_t popup_x, popup_y;
     int32_t scale, transform, offset_x, offset_y;
+    struct wl_resource *viewport;
+    int32_t buffer_w, buffer_h, dst_w, dst_h;
+    wl_fixed_t src_x, src_y, src_w, src_h;
+    bool viewport_changed;
     uint64_t parent, sub_parent, sibling;
     struct wl_resource *sub;
     int32_t sub_x, sub_y;
@@ -173,6 +177,7 @@ static void hw_surface_gone(struct wl_resource *resource) {
         if (child->parent == surface->id && child->popup) xdg_popup_send_popup_done(child->popup);
     }
     if (surface->sub) wl_resource_set_user_data(surface->sub, NULL);
+    if (surface->viewport) wl_resource_set_user_data(surface->viewport, NULL);
     if (surface->popup) wl_resource_set_user_data(surface->popup, NULL);
     if (surface->xdg) wl_resource_set_user_data(surface->xdg, NULL);
     if (surface->top) wl_resource_set_user_data(surface->top, NULL);
@@ -317,6 +322,7 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
     if (!s->attached) return true;
     s->attached = false;
     if (!s->buffer) {
+        s->buffer_w = s->buffer_h = 0;
         hw_surface_monitor(s, NULL);
         s->host->notify("detach", s->client, s->id, 0, 0, 0, 0, "", NULL, s->host->context);
         return true;
@@ -334,6 +340,8 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
             wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SIZE, "unsupported buffer or scale");
             return false;
         }
+        s->buffer_w = w;
+        s->buffer_h = h;
         HwView view = {pixels, (size_t)w * h};
         s->host->notify("pixels", s->client, s->id, w, h, alpha, 0, "", &view, s->host->context);
         free(pixels);
@@ -348,6 +356,8 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
         wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SIZE, "invalid pixel layout");
         return false;
     }
+    s->buffer_w = w;
+    s->buffer_h = h;
     size_t bytes = (size_t)w * h * 4;
     uint32_t *copy = stride == w * 4 ? NULL : malloc(bytes);
     if (stride != w * 4 && !copy) {
@@ -369,6 +379,7 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
 }
 
 static bool hw_shell_commit(HwSurface *s);
+static bool hw_viewport_commit(HwSurface *s);
 
 static bool hw_synchronized(HwSurface *s) {
     while (s && s->sub) {
@@ -415,7 +426,7 @@ static void hw_wl_surface_commit_impl(struct wl_client *client, struct wl_resour
             return;
         }
     }
-    if (!hw_shell_commit(s) || !hw_pixels_commit(s, resource)) return;
+    if (!hw_shell_commit(s) || !hw_pixels_commit(s, resource) || !hw_viewport_commit(s)) return;
     wl_list_for_each_safe(frame, next, &s->frames, link) {
         if (frame->release) {
             wl_callback_send_done(frame->resource, 0);

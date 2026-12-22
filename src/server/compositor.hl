@@ -98,6 +98,8 @@ Scene {
     surfaces: [U64: ServerSurface] = [:]
     buffer_damage: [U64: [gm.Rect<I32>]] = [:]
     geometry: [U64: gm.Rect<I32>] = [:]
+    viewport_sources: [U64: gm.Rect<I32>] = [:]
+    viewport_sizes: [U64: gm.Size<I32>] = [:]
     staged: [U64: FrameSnapshot?] = [:]
     cached: [U64: SurfaceState] = [:]
     pending: [U64: [gm.Rect<I32>]] = [:]
@@ -155,6 +157,14 @@ Scene {
             } else {
                 opaque[id].steps.append(step)
             }
+            return
+        }
+        if action == "viewport" {
+            viewport_sources[id] = gm.rect<I32>(x, y, width, height)
+            return
+        }
+        if action == "destination" {
+            viewport_sizes[id] = gm.Size { width: width height: height }
             return
         }
         if action == "geometry" {
@@ -279,6 +289,12 @@ Scene {
                 staged.remove(id)
             } else if cached.contains(id) {
                 life.current = cached[id].clone()
+            }
+            if viewport_sizes.contains(id) {
+                life.current.viewport_source = viewport_sources[id].clone()
+                life.current.viewport_destination = viewport_sizes[id].clone()
+                viewport_sources.remove(id)
+                viewport_sizes.remove(id)
             }
             if geometry.contains(id) {
                 life.current.window_geometry = geometry[id].clone()

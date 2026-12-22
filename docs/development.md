@@ -60,7 +60,7 @@ protocol callbacks and own native storage. Applications use the Hilen
 objects. The generated tables are checked in, so normal builds do not
 run a protocol scanner.
 
-`make protocols` regenerates the shell, text input, pointer gesture, idle inhibition and data control header. The protocol directory must include `staging/ext-data-control/ext-data-control-v1.xml`. Set
+`make protocols` regenerates the shell, text input, pointer gesture, idle inhibition, data control and viewporter header. The protocol directory must include `staging/ext-data-control/ext-data-control-v1.xml` and `stable/viewporter/viewporter.xml`. Set
 `SCANNER`, `XDG_SHELL`, `LAYER_SHELL` and `PROTOCOL_DIR` when discovery
 cannot find the installed scanner and protocol descriptions.
 

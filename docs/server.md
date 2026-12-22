@@ -66,6 +66,8 @@ See [event and lifetime tests](../tests/surfaces.hl) and
 
 ## Window geometry and output changes
 
+- Call `enable_viewporter` if the renderer supports cropping and scaling. On commit, `viewport_source` gives the crop in units of 1/256 of a surface coordinate after buffer transform and scale. `viewport_destination` gives the logical size in whole units. A zero width means the corresponding setting is unset. Apply the crop before scaling to the destination.
+
 - `SurfaceState.window_geometry` is the client rectangle in surface coordinates. It takes effect on commit. A zero size means the client has not supplied a rectangle. Window managers can size a window by its visible rectangle and still draw shadows from the full image.
 - A queued event retains its own pixel snapshot. A destroyed surface keeps its final state. Reading `state.image` copies the pixels into a Hilen image. Reuse that image while the revision stays the same.
 - `set_outputs` updates the advertised output list. `surface_output` associates a live surface with a zero-based output index and updates its preferred scale.
