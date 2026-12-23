@@ -9,6 +9,7 @@ EventKind {
     Redraw
     WindowRequest
     CursorChanged
+    PointerLockChanged
 }
 
 FrameSnapshot {
@@ -76,6 +77,7 @@ Event {
     hotspot: gm.Point<I32> = gm.Point {}
     request: Text = ""
     argument: I32 = 0
+    released_at: Bool = false
     kind: EventKind
     client: Client
     surface: ServerSurface? = None

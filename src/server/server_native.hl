@@ -1,4 +1,4 @@
-import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_viewport.h> <hw_sub.h> <hw_seat.h> <hw_write.h> <hw_data_server.h> <hw_text.h> <hw_idle.h> {
+import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h> <hw_position.h> <hilen_compositor.h> <hilen_requests.h> <hw_shell.h> <hw_viewport.h> <hw_sub.h> <hw_seat.h> <hw_write.h> <hw_data_server.h> <hw_text.h> <hw_idle.h> <hw_lock.h> {
     hw_frames_pending(display: Host) -> Bool
     hw_pace_frames(display: Host)
     hw_retain_shm(display: Host)
@@ -47,7 +47,13 @@ import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h>
     hw_check_keymap(layouts: Text, options: Text, count: U32) -> Bool
     hw_set_layout(display: Host, index: U32) -> Bool
     hw_pointer_event(display: Host, kind: I32, time: U32, x: I32, y: I32) -> Bool
-    hw_wheel(display: Host, time: U32, horizontal: Bool, steps: I32, inverted: Bool) -> Bool
+    hw_wheel(display: Host, time: U32, horizontal: Bool, steps: I32, amount: I32, inverted: Bool) -> Bool
+    hw_popup_room(display: Host, id: U64, x: I32, y: I32, width: I32, height: I32) -> Bool
+    hw_enable_locks(display: Host) -> Bool
+    hw_relative(display: Host, time: U32, x: I32, y: I32, raw_x: I32, raw_y: I32, last: Bool) -> Bool
+    hw_lock_kind(display: Host, id: U64) -> I32
+    hw_hold_pointer(display: Host, id: U64, on: Bool) -> Bool
+    hw_confine_axis(display: Host, id: U64, x: I32, y: I32, vertical: Bool) -> I32
     hw_repeat_key(display: Host, time: U32, code: U32) -> Bool
     hw_contact(display: Host, id: I32, major: I32, minor: I32, angle: I32) -> Bool
     hw_key(display: Host, time: U32, code: U32, down: Bool) -> Bool
@@ -60,6 +66,7 @@ import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h>
     hw_surface_output_at(display: Host, id: U64, index: I64) -> Bool
     hw_output_at(display: Host, index: I64, x: I32, y: I32, width: I32, height: I32, scale: I32, refresh: I32) -> Bool
     hw_trim_outputs(display: Host, count: I64)
+    hw_set_even_scale(display: Host, pid: I32, scale: I32)
     hw_start(display: Host, notify: (Text, U64, U64, I32, I32, I32, I32, Text, FrameView) -> Void) -> Bool {
         lifetime: display
         context: data

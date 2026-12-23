@@ -21,7 +21,7 @@ typedef struct HwHost {
     struct wl_listener destroyed;
     HwNotify notify;
     void *context;
-    struct wl_list swipes, pointers, keyboards, touches, devices, controls, offers, texts;
+    struct wl_list swipes, relatives, pointers, keyboards, touches, devices, controls, offers, texts;
     uint64_t focus, pointer_focus, drag_target;
     uint32_t enter, pointer_enter, button_serial;
     int32_t pointer_x, pointer_y;
@@ -37,6 +37,8 @@ typedef struct HwHost {
     struct wl_display *display;
     struct wl_list surfaces, outputs, watches;
     int32_t width, height, scale;
+    int32_t even_scale;
+    pid_t even_client;
     unsigned output_count;
     bool paced, notified, retain_shm;
 } HwHost;
@@ -75,6 +77,8 @@ typedef struct HwSurface {
     bool attached;
     int64_t last_frame_ns;
     unsigned inhibitors;
+    struct HwLock *lock;
+    int32_t room_x, room_y, room_w, room_h;
 } HwSurface;
 
 typedef struct HwFrame {
@@ -162,6 +166,7 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     wl_list_init(&host->outputs);
     wl_list_init(&host->pointers);
     wl_list_init(&host->swipes);
+    wl_list_init(&host->relatives);
     wl_list_init(&host->keyboards);
     wl_list_init(&host->touches);
     wl_list_init(&host->devices);
@@ -178,6 +183,9 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     return true;
 }
 
+static void hw_lock_detach(struct HwLock *lock);
+static void hw_lock_commit(HwSurface *s);
+
 static void hw_surface_gone(struct wl_resource *resource) {
     HwSurface *surface = wl_resource_get_user_data(resource);
     HwFrame *frame, *next;
@@ -192,6 +200,7 @@ static void hw_surface_gone(struct wl_resource *resource) {
         surface->host->pointer_focus = 0;
         surface->host->button_serial = 0;
     }
+    if (surface->lock) hw_lock_detach(surface->lock);
     wl_list_remove(&surface->link);
     wl_array_release(&surface->serials);
     HwSurface *child;
@@ -530,6 +539,7 @@ static void hw_wl_surface_commit_impl(struct wl_client *client, struct wl_resour
             wl_resource_destroy(frame->resource);
         } else frame->committed = true;
     }
+    hw_lock_commit(s);
     s->cached = hw_synchronized(s);
     s->host->notify(s->cached ? "cache" : "commit", s->client, s->id, s->scale, s->transform, s->offset_x, s->offset_y, "", NULL, s->host->context);
     s->offset_x = s->offset_y = 0;
@@ -610,12 +620,23 @@ static void hw_output_release(struct wl_client *c, struct wl_resource *r) {
 
 static const struct wl_output_interface hw_output_impl = {.release = hw_output_release};
 
+// 1 client can get the same scale on every output, with the positions and sizes to match.
+static int32_t hw_even_scale(HwHost *host, struct wl_client *client) {
+    if (!host->even_client) return 0;
+    pid_t pid = 0;
+    wl_client_get_credentials(client, &pid, NULL, NULL);
+    return pid == host->even_client ? host->even_scale : 0;
+}
+
 static void hw_output_send(HwOutput *output, struct wl_resource *resource, bool initial) {
     int version = wl_resource_get_version(resource);
-    wl_output_send_geometry(resource, output->x, output->y, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Hilen", "Virtual", WL_OUTPUT_TRANSFORM_NORMAL);
-    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, output->width, output->height, output->refresh);
+    int32_t even = hw_even_scale(output->host, wl_resource_get_client(resource));
+    int32_t place = even ? even : 1, scale = even ? even : output->scale;
+    int32_t width = output->width / output->scale * scale, height = output->height / output->scale * scale;
+    wl_output_send_geometry(resource, output->x * place, output->y * place, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Hilen", "Virtual", WL_OUTPUT_TRANSFORM_NORMAL);
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, output->refresh);
     if (version >= 2) {
-        wl_output_send_scale(resource, output->scale);
+        wl_output_send_scale(resource, scale);
         if (initial && version >= 4) {
             wl_output_send_name(resource, output->name);
             wl_output_send_description(resource, "Hilen virtual display");
@@ -740,6 +761,20 @@ static bool hw_output_at(struct wl_display *display, int64_t index, int32_t x, i
         return true;
     }
     return i == index && hw_output(display, x, y, width, height, scale, refresh);
+}
+
+static void hw_set_even_scale(struct wl_display *display, int32_t pid, int32_t scale) {
+    HwHost *host = hw_host(display);
+    if (host->even_client == pid && host->even_scale == scale) return;
+    host->even_client = pid;
+    host->even_scale = scale;
+    HwOutput *output;
+    struct wl_resource *binding;
+    wl_list_for_each(output, &host->outputs, link) {
+        wl_resource_for_each(binding, &output->bindings) {
+            if (hw_even_scale(host, wl_resource_get_client(binding))) hw_output_send(output, binding, false);
+        }
+    }
 }
 
 static void hw_trim_outputs(struct wl_display *display, int64_t count) {

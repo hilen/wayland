@@ -109,3 +109,27 @@ test transfers_and_disconnect {
     expect(target.destroyed)
     expect(surface.id > 0)
 }
+
+test x11_text_name {
+    host = wayland.server("x11-text")?
+    display = wayland.client(Some("x11-text"))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    input = display.input?
+    clipboard = display.exchange(input)?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.focus(target, gm.Point {})?
+    pump(host, display)?
+    clipboard.set_clipboard("UTF8_STRING", "Labas".bytes)?
+    pump(host, display)?
+    expect(clipboard.clipboard_type == "text/plain;charset=utf-8")
+    transfer = clipboard.read_clipboard?
+    pump(host, display)?
+    pump(host, display)?
+    expect(Text.from_bytes(transfer.read??)? == "Labas")
+}

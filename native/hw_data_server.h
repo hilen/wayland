@@ -2,7 +2,7 @@
 
 typedef struct HwSource {
     HwHost *host;
-    char *mime;
+    struct wl_array mimes;
     bool used, actions_set, control;
     uint32_t actions;
 } HwSource;
@@ -77,6 +77,18 @@ static void hw_source_lost(struct wl_listener *listener, void *data) {
     offer->source = NULL;
 }
 
+// X11 apps offer their text only under the X11 name.
+static const char *hw_source_type(HwSource *src, const char *mime) {
+    char **own;
+    const char *alias = NULL;
+    if (!mime) return NULL;
+    wl_array_for_each(own, &src->mimes) {
+        if (!strcmp(*own, mime)) return *own;
+        if (!strcmp(*own, "UTF8_STRING") && !strcmp(mime, "text/plain;charset=utf-8")) alias = *own;
+    }
+    return alias;
+}
+
 static void hw_offer_free(struct wl_resource *r) {
     HwOffer *offer = wl_resource_get_user_data(r);
     if (offer->source) wl_list_remove(&offer->gone.link);
@@ -102,8 +114,7 @@ static bool hw_offer_valid(struct wl_resource *r, HwOffer *offer, const char *mi
         if (offer->control ? !hw_control_focused(h, r) : !hw_recipient(r, hw_find(h->display, h->focus))) return false;
     }
     if (offer->local) return mime && h->local_mime && !strcmp(mime, h->local_mime);
-    HwSource *source = wl_resource_get_user_data(offer->source);
-    return source->mime && mime && !strcmp(mime, source->mime);
+    return hw_source_type(wl_resource_get_user_data(offer->source), mime) != NULL;
 }
 
 static void hw_accept(struct wl_client *c, struct wl_resource *r, uint32_t serial, const char *mime) {
@@ -120,8 +131,9 @@ static void hw_receive(struct wl_client *c, struct wl_resource *r, const char *m
     if (hw_offer_valid(r, offer, mime)) {
         if (offer->local) return hw_local_send(offer->host, fd);
         HwSource *src = wl_resource_get_user_data(offer->source);
-        if (src->control) ext_data_control_source_v1_send_send(offer->source, mime, fd);
-        else wl_data_source_send_send(offer->source, mime, fd);
+        const char *type = hw_source_type(src, mime);
+        if (src->control) ext_data_control_source_v1_send_send(offer->source, type, fd);
+        else wl_data_source_send_send(offer->source, type, fd);
     }
     close(fd);
 }
@@ -160,12 +172,25 @@ static const struct ext_data_control_offer_v1_interface hw_control_offer_impl = 
     .receive = hw_receive, .destroy = hw_destroy
 };
 
+static void hw_send_type(struct wl_resource *offer, bool control, const char *mime) {
+    if (control) ext_data_control_offer_v1_send_offer(offer, mime);
+    else wl_data_offer_send_offer(offer, mime);
+}
+
+static void hw_send_types(struct wl_resource *offer, bool control, HwSource *src) {
+    static const char text[] = "text/plain;charset=utf-8";
+    if (!src) return;
+    const char *type = hw_source_type(src, text);
+    if (type && strcmp(type, text)) hw_send_type(offer, control, text);
+    char **own;
+    wl_array_for_each(own, &src->mimes) hw_send_type(offer, control, *own);
+}
+
 static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resource *source, bool drag, bool control) {
     HwHost *host = wl_resource_get_user_data(device);
-    HwSource local = { .host = host, .mime = host->local_mime };
-    if (!source && (drag || !local.mime || (control && !hw_control_focused(host, device)))) return NULL;
-    HwSource *src = source ? wl_resource_get_user_data(source) : &local;
-    if (!src->mime) return NULL;
+    if (!source && (drag || !host->local_mime || (control && !hw_control_focused(host, device)))) return NULL;
+    HwSource *src = source ? wl_resource_get_user_data(source) : NULL;
+    if (src && !src->mimes.size) return NULL;
     HwOffer *offer = calloc(1, sizeof *offer);
     if (!offer) {
         wl_resource_post_no_memory(device);
@@ -179,10 +204,10 @@ static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resour
         free(offer);
         return NULL;
     }
-    wl_list_insert(&src->host->offers, &offer->link);
+    wl_list_insert(&host->offers, &offer->link);
     offer->source = source;
     if (drag && wl_resource_get_version(device) < 3) offer->action = src->actions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
-    offer->host = src->host;
+    offer->host = host;
     offer->drag = drag;
     offer->control = control;
     offer->gone.notify = hw_source_lost;
@@ -190,11 +215,13 @@ static struct wl_resource *hw_offer(struct wl_resource *device, struct wl_resour
     if (source) wl_resource_add_destroy_listener(source, &offer->gone);
     if (control) {
         ext_data_control_device_v1_send_data_offer(device, r);
-        ext_data_control_offer_v1_send_offer(r, src->mime);
+        if (src) hw_send_types(r, control, src);
+        else hw_send_type(r, control, host->local_mime);
         return r;
     }
     wl_data_device_send_data_offer(device, r);
-    wl_data_offer_send_offer(r, src->mime);
+    if (src) hw_send_types(r, control, src);
+    else hw_send_type(r, control, host->local_mime);
     if (drag && wl_resource_get_version(device) >= 3) wl_data_offer_send_source_actions(r, src->actions);
     return r;
 }
@@ -231,16 +258,24 @@ static void hw_source_free(struct wl_resource *r) {
         h->drag = NULL;
         h->drag_target = 0;
     }
-    free(src->mime);
+    char **own;
+    wl_array_for_each(own, &src->mimes) free(*own);
+    wl_array_release(&src->mimes);
     free(src);
 }
 
 static void hw_advertise(struct wl_client *c, struct wl_resource *r, const char *mime) {
     HwSource *src = wl_resource_get_user_data(r);
-    if (!src->used && (!src->mime || !strcmp(mime, "text/plain;charset=utf-8"))) {
-        free(src->mime);
-        src->mime = strdup(mime);
-        if (!src->mime) wl_client_post_no_memory(c);
+    if (src->used) return;
+    char **own;
+    wl_array_for_each(own, &src->mimes)
+        if (!strcmp(*own, mime)) return;
+    char *copy = strdup(mime);
+    char **slot = copy ? wl_array_add(&src->mimes, sizeof *slot) : NULL;
+    if (slot) *slot = copy;
+    else {
+        free(copy);
+        wl_client_post_no_memory(c);
     }
 }
 
@@ -271,7 +306,7 @@ static void hw_make_source(struct wl_client *c, struct wl_resource *manager, uin
 static void hw_install_selection(HwHost *h, struct wl_resource *source, char *mime, uint8_t *bytes, size_t size) {
     if (source) {
         HwSource *src = wl_resource_get_user_data(source);
-        if (src->used || !src->mime) return;
+        if (src->used || !src->mimes.size) return;
         src->used = true;
     }
     if (h->selection) {
@@ -319,7 +354,7 @@ static void hw_start_drag(struct wl_client *c, struct wl_resource *device, struc
     if (!source) return;
     HwSource *src = wl_resource_get_user_data(source);
     if (!s || s->resource != origin || !h->button_serial || serial != h->button_serial ||
-        h->drag || src->used || !src->mime) {
+        h->drag || src->used || !src->mimes.size) {
         wl_data_source_send_cancelled(source);
         return;
     }
@@ -374,7 +409,7 @@ static void hw_control_set(struct wl_client *c, struct wl_resource *device, stru
             wl_resource_post_error(device, EXT_DATA_CONTROL_DEVICE_V1_ERROR_USED_SOURCE, "source already used");
             return;
         }
-        if (!src->mime || !hw_control_focused(h, device)) {
+        if (!src->mimes.size || !hw_control_focused(h, device)) {
             src->used = true;
             ext_data_control_source_v1_send_cancelled(source);
             return;

@@ -142,3 +142,29 @@ test panel_disconnect {
     pump(host, display)?
     expect(test_window.ready)
 }
+
+test popup_room {
+    host = wayland.server("popup-room")?
+    host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 100, 100) })?
+    display = wayland.client(Some("popup-room"))?
+    host.poll(200)?
+    pump(host, display)?
+    parent = display.window("Parent", "app")?
+    pump(host, display)?
+    buffer = display.buffer(10, 10, true)?
+    parent.present(buffer)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    owner = queue.next?.event.surface?
+    host.popup_room(owner, gm.rect<I32>(-300, -40, 800, 600))?
+    left = display.popup(parent, gm.rect<I32>(-250, 480, 20, 20))?
+    pump(host, display)?
+    expect(left.position.x == -250 and left.position.y == 480)
+    host.popup_room(owner, gm.rect<I32>(0, 0, 0, 5)) {
+        Ok {
+            expect(false)
+        }
+        Err(_) {}
+    }
+}

@@ -8,6 +8,7 @@ typedef struct HwInput {
     struct wl_pointer *pointer;
     struct zwp_pointer_gestures_v1 *gestures;
     struct zwp_pointer_gesture_swipe_v1 *swipe;
+    struct zwp_relative_pointer_v1 *relative;
     uint32_t swipe_id;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
@@ -22,7 +23,7 @@ enum HwInputKind {
     HW_DOWN, HW_MOVE, HW_UP, HW_CANCEL, HW_REPEAT, HW_KEYMAP_ERROR,
     HW_WARP, HW_SOURCE, HW_STOP, HW_DISCRETE, HW_VALUE120, HW_DIRECTION, HW_SHAPE, HW_ORIENTATION, HW_FRAME,
     HW_TEXT_ENTER, HW_TEXT_LEAVE, HW_PREEDIT, HW_INSERT, HW_DELETE, HW_DONE, HW_ACTION, HW_LANGUAGE, HW_HINT,
-    HW_SWIPE_BEGIN, HW_SWIPE_UPDATE, HW_SWIPE_END
+    HW_SWIPE_BEGIN, HW_SWIPE_UPDATE, HW_SWIPE_END, HW_RELATIVE, HW_RAW
 };
 
 static uint32_t hw_id(struct wl_surface *s) {
@@ -213,6 +214,8 @@ static void hw_caps(void *data, struct wl_seat *seat, uint32_t caps) {
         if (i->pointer_id && i->notify) hw_leave(i, i->pointer, 0, NULL);
         if (i->swipe) zwp_pointer_gesture_swipe_v1_destroy(i->swipe);
         i->swipe = NULL;
+        if (i->relative) zwp_relative_pointer_v1_destroy(i->relative);
+        i->relative = NULL;
         if (wl_pointer_get_version(i->pointer) >= 3) wl_pointer_release(i->pointer);
         else wl_pointer_destroy(i->pointer);
         i->pointer = NULL;

@@ -15,7 +15,8 @@ values on the wire and floating point points in Hilen.
   came from the compositor. Older clients receive a motion event.
 - `button` takes a Linux button code and its pressed state. `scroll`
   sends a two-axis delta. `wheel` takes an axis, units of 1/120 of a wheel
-  step and a flag for inverted scrolling.
+  step and a flag for inverted scrolling. `wheel_by` sends the distance
+  and the wheel steps of a device together.
 - `key` uses Linux key codes. Press a key before calling `repeat_key`.
   Clients before keyboard version 10 receive repeat settings instead.
 - `touch_down`, `touch_motion` and `touch_up` use a contact identifier.
@@ -25,6 +26,24 @@ values on the wire and floating point points in Hilen.
 - `preedit` sends text still being composed. `commit_text` delivers
   finished text to an enabled, focused text input. Each string is limited
   to 4000 bytes.
+
+## Hold the pointer
+
+Call `enable_pointer_locks` to serve pointer constraints and relative
+motion. A `PointerLockChanged` event reports a new or a removed lock.
+`pointer_lock` tells if a surface wants the pointer `Locked` or
+`Confined`. The compositor decides when to grant it with `hold_pointer`.
+The library ends a lock when the pointer focus leaves the surface.
+
+- Send every movement with `relative_motion`, the accelerated and the raw
+  distance. Pass `last` as true when no `motion` follows, like for a locked
+  pointer. Else both events belong to 1 frame.
+- `confined` moves a point into the area the client asked for.
+- `released_at` and `hotspot` of the event give the place where the client
+  wants the pointer after a lock.
+
+A client uses `lock_pointer`, `confine_pointer` and `follow_motion`. Motion
+arrives as `RelativeMoved` and `RawMoved`.
 
 ## Receive input
 
@@ -64,6 +83,9 @@ through `ext_data_control_manager_v1`. The process with keyboard focus can use a
 second connection to read or replace the selection. Losing focus blocks reads
 from existing offers. Primary selection is unsupported. The
 [data control test](../tests/control.hl) checks transfers in both directions.
+
+A copy keeps every data type of its source. A source with only the X11 name
+`UTF8_STRING` also offers `text/plain;charset=utf-8`.
 
 Keep an `Exchange` from `display.exchange(input)`. The source must keep
 processing display events so it can answer requests for its data.

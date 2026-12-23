@@ -124,7 +124,7 @@ test pointer_swipes {
     queue = host.compositor.clone()
     peer = queue.next?
     target = queue.next?.event.surface?
-    host.pointer_focus(Some(target), gm.Point {})?
+    host.pointer_focus(Some(target.clone()), gm.Point {})?
     host.swipe_begin(1, 4)?
     host.swipe_update(20, gm.Point { x: 2.25 y: -3.5 })?
     host.swipe_end(25, true)?
@@ -137,4 +137,110 @@ test pointer_swipes {
     expect(start.kind == SwipeBegin and start.code == 4 and start.surface_id == window.id)
     expect(change.kind == SwipeUpdate and change.point.x == 2.25 and change.point.y == -3.5)
     expect(end.kind == SwipeEnd and end.value == 1 and end.time == 25)
+}
+
+next_motion(input: wayland.Input) -> Result<[wayland.InputEvent]> {
+    found: [wayland.InputEvent] = []
+    while true {
+        event = input.next else {
+            break
+        }
+        if event.kind == PointerMoved or event.kind == RelativeMoved or event.kind == RawMoved or event.kind == Wheel120 or event.kind == Scroll {
+            found.append(event)
+        }
+    }
+    Ok(found)
+}
+
+test pointer_locks {
+    host = wayland.server("pointer-locks")?
+    host.enable_pointer_locks?
+    display = wayland.client(Some("pointer-locks"))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    surface = display.bind_surface?
+    other = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    display.follow_motion(input)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    second = queue.next?.event.surface?
+    host.pointer_focus(Some(target.clone()), gm.Point {})?
+    expect(host.pointer_lock(target) == Free)
+    lock = display.lock_pointer(input, surface)?
+    pump(host, display)?
+    change = queue.next?.event
+    expect(change.kind == PointerLockChanged and change.argument == 1 and change.surface?.id == target.id)
+    expect(host.pointer_lock(target) == Locked and not lock.active)
+    host.hold_pointer(target, true)?
+    pump(host, display)?
+    expect(lock.active)
+    seen = next_motion(input)?
+    host.relative_motion(70000000, gm.Point { x: 2.5 y: -1 }, gm.Point { x: 4 y: -2 }, true)?
+    pump(host, display)?
+    moves = next_motion(input)?
+    expect(moves.count == 2 and moves[0].kind == RelativeMoved and moves[0].point.x == 2.5 and moves[0].time == 70000000)
+    expect(moves[1].kind == RawMoved and moves[1].point.x == 4 and moves[1].point.y == -2)
+    expect(moves[0].frame == moves[1].frame)
+    lock.release_at(gm.Point { x: 30 y: 12 })?
+    surface.commit()
+    pump(host, display)?
+    expect(queue.next?.event.kind == Committed)
+    lock.drop()
+    pump(host, display)?
+    freed = queue.next?.event
+    expect(freed.kind == PointerLockChanged and freed.argument == 0 and freed.released_at)
+    expect(freed.hotspot.x == 30 and freed.hotspot.y == 12 and host.pointer_lock(target) == Free)
+
+    fence = display.confine_pointer(input, surface, gm.rect<I32>(10, 20, 100, 50))?
+    pump(host, display)?
+    expect(queue.next?.event.argument == 2 and host.pointer_lock(target) == Confined)
+    host.hold_pointer(target, true)?
+    pump(host, display)?
+    expect(fence.active)
+    inside = host.confined(target, gm.Point { x: 50 y: 40 })?
+    expect(inside.x == 50 and inside.y == 40)
+    outside = host.confined(target, gm.Point { x: -5 y: 90 })?
+    expect(outside.x == 10 and outside.y < 70 and outside.y > 69)
+    host.relative_motion(80, gm.Point { x: 1 }, gm.Point { x: 1 }, false)?
+    host.motion(80, gm.Point { x: 51 y: 40 })?
+    pump(host, display)?
+    pair = next_motion(input)?
+    expect(pair.count == 3 and pair[0].kind == RelativeMoved and pair[2].kind == PointerMoved and pair[0].frame == pair[2].frame)
+    host.pointer_focus(Some(second), gm.Point {})?
+    pump(host, display)?
+    expect(not fence.active and host.pointer_lock(target) == Confined)
+    surface.drop()
+    pump(host, display)?
+    expect(target.destroyed)
+    host.pointer_focus(None, gm.Point {})?
+}
+
+test wheel_distance {
+    host = wayland.server("wheel-distance")?
+    display = wayland.client(Some("wheel-distance"))?
+    host.poll(200)?
+    pump(host, display)?
+    input = display.input?
+    surface = display.bind_surface?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    target = queue.next?.event.surface?
+    host.pointer_focus(Some(target.clone()), gm.Point {})?
+    host.wheel_by(5, gm.Point { y: 15 }, 120)?
+    pump(host, display)?
+    events = next_motion(input)?
+    expect(events.count == 2 and events[0].kind == Wheel120 and events[0].value == 120)
+    expect(events[1].kind == Scroll and events[1].point.y == 15)
+    host.wheel_by(6, gm.Point { x: 1 y: 1 }, 120) {
+        Ok {
+            expect(false)
+        }
+        Err(_) {}
+    }
 }

@@ -69,7 +69,7 @@ static const struct xdg_positioner_interface hw_position_impl = {
     .set_reactive = hw_reactive, .set_parent_size = hw_parent_size, .set_parent_configure = hw_parent_configure
 };
 
-static int32_t hw_position_axis(HwPosition *p, bool vertical, int32_t limit) {
+static int32_t hw_position_axis(HwPosition *p, bool vertical, int64_t start, int64_t end) {
     static const int8_t horizontal[] = {0,0,0,-1,1,-1,-1,1,1};
     static const int8_t upright[] = {0,-1,1,0,0,-1,1,-1,1};
     const int8_t *direction = vertical ? upright : horizontal;
@@ -80,14 +80,14 @@ static int32_t hw_position_axis(HwPosition *p, bool vertical, int32_t limit) {
     int64_t delta = (extent * direction[p->anchor] + length * direction[p->gravity]) / 2;
     int64_t center = base + (extent - length) / 2;
     int64_t pos = center + delta;
-    if (limit > 0) {
-        if ((pos < 0 || pos + length > limit) && (p->adjustment & (vertical ? 8 : 4))) {
+    if (end > start) {
+        if ((pos < start || pos + length > end) && (p->adjustment & (vertical ? 8 : 4))) {
             int64_t flipped = center - delta;
-            if (flipped >= 0 && flipped + length <= limit) pos = flipped;
+            if (flipped >= start && flipped + length <= end) pos = flipped;
         }
         if (p->adjustment & (vertical ? 2 : 1)) {
-            if (pos + length > limit) pos = limit - length;
-            if (pos < 0) pos = 0;
+            if (pos + length > end) pos = end - length;
+            if (pos < start) pos = start;
         }
     }
     return pos < INT32_MIN ? INT32_MIN : pos > INT32_MAX ? INT32_MAX : (int32_t)pos;

@@ -210,11 +210,33 @@ static void hw_popup_grab(struct wl_client *c, struct wl_resource *r, struct wl_
 }
 static void hw_place_popup(HwSurface *s, HwPosition *p) {
     s->position = *p;
-    s->popup_x = hw_position_axis(p, false, s->host->width);
-    s->popup_y = hw_position_axis(p, true, s->host->height);
+    int64_t left = 0, top = 0, width = s->host->width, height = s->host->height;
+    HwSurface *owner = hw_find(s->host->display, s->parent);
+    for (; owner && owner->popup; owner = hw_find(s->host->display, owner->parent)) {
+        left -= owner->popup_x;
+        top -= owner->popup_y;
+    }
+    if (owner && owner->room_w > 0) {
+        left += owner->room_x;
+        top += owner->room_y;
+        width = owner->room_w;
+        height = owner->room_h;
+    }
+    s->popup_x = hw_position_axis(p, false, left, left + width);
+    s->popup_y = hw_position_axis(p, true, top, top + height);
     s->desired_w = p->width;
     s->desired_h = p->height;
     s->host->notify("popup", s->parent, s->id, s->popup_x, s->popup_y, 0, 0, "", NULL, s->host->context);
+}
+
+static bool hw_popup_room(struct wl_display *d, uint64_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
+    HwSurface *s = hw_find(d, id);
+    if (!s || w <= 0 || h <= 0) return false;
+    s->room_x = x;
+    s->room_y = y;
+    s->room_w = w;
+    s->room_h = h;
+    return true;
 }
 
 static void hw_popup_move(struct wl_client *c, struct wl_resource *r, struct wl_resource *positioner, uint32_t token) {

@@ -38,7 +38,7 @@ Use `destroyed` before scheduling work. `require_live` and operations such
 as `request_redraw` return an error for a dead surface.
 
 The event kinds are `Connected`, `Disconnected`, `Created`, `Committed`,
-`Destroyed`, `Redraw`, `WindowRequest` and `CursorChanged`. Connection
+`Destroyed`, `Redraw`, `WindowRequest`, `CursorChanged` and `PointerLockChanged`. Connection
 events have no surface. A cursor change without a surface hides the cursor.
 
 `event.state` captures the state at delivery to the queue. The live
@@ -79,6 +79,8 @@ See [event and lifetime tests](../tests/surfaces.hl) and
 - `SurfaceState.window_geometry` is the client rectangle in surface coordinates. It takes effect on commit. A zero size means the client has not supplied a rectangle. Window managers can size a window by its visible rectangle and still draw shadows from the full image.
 - A queued event retains its own `FrameSnapshot`. A destroyed surface keeps its final state. Reading `state.image` copies the pixels into a Hilen image. Reuse that image while `buffer_revision` stays the same.
 - `set_outputs` updates the advertised output list. `surface_output` associates a live surface with a zero-based output index and updates its preferred scale.
+- `even_scale(pid, scale)` gives 1 client the same scale on every output, with positions and sizes to match. Use it for an X server, which has no scale per output. Pass 0 as the process to end it.
+- `popup_room` sets where the popups of a window may go, as a rectangle relative to its window geometry. Without it the library takes the first output with the window in its corner.
 - `poll_with` waits for Wayland traffic or activity on another descriptor. The caller handles the external events.
 - `wake_on` watches a descriptor for the server lifetime. `wake_once` removes its watch after the first event. Reading `notified` clears the flag for one-time events.
 - `enable_idle` registers idle inhibition. Use `inhibited` to check a surface. The compositor decides which surfaces are visible and whether to defer an idle action.

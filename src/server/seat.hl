@@ -166,7 +166,17 @@ Server {
     }
 
     wheel(time: U32, horizontal: Bool, steps_120: I32, inverted: Bool) -> Result {
-        if not hw_wheel(host, time, horizontal, steps_120, inverted) {
+        amount = I32(I64(steps_120) * 256 / 12)
+        if not hw_wheel(host, time, horizontal, steps_120, amount, inverted) {
+            return Err("invalid wheel delta or no pointer focus")
+        }
+        Ok
+    }
+
+    wheel_by(time: U32, delta: gm.Point, steps_120: I32) -> Result {
+        horizontal = delta.x != 0
+        amount = fixed_coordinate(delta.x + delta.y)?
+        if horizontal and delta.y != 0 or not hw_wheel(host, time, horizontal, steps_120, amount, false) {
             return Err("invalid wheel delta or no pointer focus")
         }
         Ok
@@ -233,6 +243,57 @@ Server {
         }
         if not hw_send_swipe(host, time, 2, flag, 0) {
             return Err("no swipe target")
+        }
+        Ok
+    }
+}
+
+PointerLock {
+    Free
+    Locked
+    Confined
+}
+
+Server {
+    enable_pointer_locks -> Result {
+        if not hw_enable_locks(host) {
+            return Err("cannot register pointer locks and relative motion")
+        }
+        Ok
+    }
+
+    pointer_lock(surface: ServerSurface) -> PointerLock {
+        kinds: [PointerLock] = [Free Locked Confined]
+        kinds[I64(hw_lock_kind(host, surface.id))].clone()
+    }
+
+    hold_pointer(surface: ServerSurface, on: Bool) -> Result {
+        if not hw_hold_pointer(host, surface.id, on) {
+            return Err("surface has no pointer lock")
+        }
+        Ok
+    }
+
+    confined(surface: ServerSurface, point: gm.Point) -> Result<gm.Point> {
+        x = fixed_coordinate(point.x)?
+        y = fixed_coordinate(point.y)?
+        Ok(gm.Point {
+            x: F32(hw_confine_axis(host, surface.id, x, y, false)) / 256
+            y: F32(hw_confine_axis(host, surface.id, x, y, true)) / 256
+        })
+    }
+
+    relative_motion(time: U32, delta: gm.Point, raw: gm.Point, last: Bool) -> Result {
+        if not hw_relative(host, time, fixed_coordinate(delta.x)?, fixed_coordinate(delta.y)?, fixed_coordinate(raw.x)?, fixed_coordinate(raw.y)?, last) {
+            return Err("no pointer focus")
+        }
+        Ok
+    }
+
+    popup_room(surface: ServerSurface, room: gm.Rect<I32>) -> Result {
+        surface.require_live?
+        if not hw_popup_room(host, surface.id, room.x, room.y, room.width, room.height) {
+            return Err("popup room needs positive dimensions")
         }
         Ok
     }

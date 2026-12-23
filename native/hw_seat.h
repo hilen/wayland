@@ -172,12 +172,14 @@ static bool hw_seat(struct wl_display *d) {
 
 static void hw_selection_changed(HwHost *h);
 static void hw_text_focus(HwHost *host, HwSurface *old, HwSurface *next);
+static void hw_lock_hold(struct HwLock *lock, bool on);
 
 static bool hw_pointer_focus(struct wl_display *d, uint64_t id, int32_t x, int32_t y) {
     HwHost *h = hw_host(d);
     HwSurface *s = hw_find(d, id), *old = hw_find(d, h->pointer_focus);
     if (id && (!s || s->cursor)) return false;
     if (s == old) return true;
+    if (old && old->lock) hw_lock_hold(old->lock, false);
     struct wl_resource *r;
     uint32_t serial = wl_display_next_serial(d);
     wl_resource_for_each(r, &h->pointers) {
@@ -299,7 +301,7 @@ static bool hw_touch(struct wl_display *d, int32_t kind, uint32_t time, int32_t 
     return true;
 }
 
-static bool hw_wheel(struct wl_display *d, uint32_t time, bool horizontal, int32_t steps, bool inverted) {
+static bool hw_wheel(struct wl_display *d, uint32_t time, bool horizontal, int32_t steps, int32_t amount, bool inverted) {
     HwHost *h = hw_host(d);
     HwSurface *s = hw_find(d, h->pointer_focus);
     if (!s || !steps || steps < -1000000 || steps > 1000000) return false;
@@ -312,7 +314,7 @@ static bool hw_wheel(struct wl_display *d, uint32_t time, bool horizontal, int32
         if (v >= 8) wl_pointer_send_axis_value120(r, axis, steps);
         else if (v >= 5 && steps % 120 == 0) wl_pointer_send_axis_discrete(r, axis, steps / 120);
         if (v >= 9) wl_pointer_send_axis_relative_direction(r, axis, inverted);
-        wl_pointer_send_axis(r, time, axis, wl_fixed_from_double(steps / 12.0));
+        wl_pointer_send_axis(r, time, axis, amount);
         if (v >= 5) wl_pointer_send_frame(r);
     }
     return true;

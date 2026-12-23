@@ -30,14 +30,7 @@ Region {
 }
 
 Display {
-    set_region(surface: Surface, region: Region, input: Bool) -> Result {
-        if region.infinite {
-            if not input or not region.steps.is_empty {
-                return Err("only a full input region can be infinite")
-            }
-            hw_reset_region(surface.handle, true)
-            return Ok
-        }
+    native_region(region: Region) -> Result<NativeRegion> {
         global = compositor_global?
         native = hw_region_new(factory, global.name, global.negotiate(7)?) else {
             return Err("cannot allocate a region")
@@ -53,6 +46,18 @@ Display {
                 wl_region_subtract(native, r.x, r.y, r.width, r.height)
             }
         }
+        Ok(native)
+    }
+
+    set_region(surface: Surface, region: Region, input: Bool) -> Result {
+        if region.infinite {
+            if not input or not region.steps.is_empty {
+                return Err("only a full input region can be infinite")
+            }
+            hw_reset_region(surface.handle, true)
+            return Ok
+        }
+        native = native_region(region)?
         if not hw_apply_region(surface.handle, native, input) {
             return Err("surface belongs to another display")
         }

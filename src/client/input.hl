@@ -35,6 +35,8 @@ InputKind {
     SwipeBegin
     SwipeUpdate
     SwipeEnd
+    RelativeMoved
+    RawMoved
 }
 
 InputEvent {
@@ -127,7 +129,7 @@ Display {
             }
             events = Heap.new(InputQueue {})
             inbox = events.weak
-            types: [InputKind] = [PointerEntered PointerLeft PointerMoved Button Scroll Focused Blurred Key Modifiers TouchDown TouchMotion TouchUp TouchCancel RepeatInfo KeymapError PointerWarped ScrollSource ScrollStop ScrollSteps Wheel120 ScrollDirection TouchShape TouchOrientation EndFrame TextEntered TextLeft Preedit InsertText DeleteText TextDone TextAction Language PreeditHint SwipeBegin SwipeUpdate SwipeEnd]
+            types: [InputKind] = [PointerEntered PointerLeft PointerMoved Button Scroll Focused Blurred Key Modifiers TouchDown TouchMotion TouchUp TouchCancel RepeatInfo KeymapError PointerWarped ScrollSource ScrollStop ScrollSteps Wheel120 ScrollDirection TouchShape TouchOrientation EndFrame TextEntered TextLeft Preedit InsertText DeleteText TextDone TextAction Language PreeditHint SwipeBegin SwipeUpdate SwipeEnd RelativeMoved RawMoved]
             handler: (U32, U32, U32, U32, I32, I32, U32, I32, Text) -> Void = fn(kind: U32, id: U32, serial: U32, time: U32, x: I32, y: I32, code: U32, value: I32, text: Text) {
                 queue = inbox.clone()
                 position: gm.Point = gm.Point { x: F32(x) / 256 y: F32(y) / 256 }
@@ -164,5 +166,46 @@ Display {
             Some(editor) Ok(TextInput { editor: editor })
             None Err("cannot open text input")
         }
+    }
+}
+
+PointerGrip {
+    grip: NativeGrip
+}
+
+PointerGrip {
+    active = hw_grip_active(grip)
+
+    release_at(point: gm.Point) -> Result {
+        if not hw_grip_hint(grip, fixed_coordinate(point.x)?, fixed_coordinate(point.y)?) {
+            return Err("only a locked pointer has a release point")
+        }
+        Ok
+    }
+}
+
+Display {
+    follow_motion(input: Input) -> Result {
+        if not hw_follow(input.device, registry, global_name("zwp_relative_pointer_manager_v1", 1)?) {
+            return Err("relative motion needs a pointer")
+        }
+        Ok
+    }
+
+    lock_pointer(input: Input, surface: Surface) -> Result<PointerGrip> {
+        name = global_name("zwp_pointer_constraints_v1", 1)?
+        grip = hw_lock_grip(input.device, registry, name, surface.handle) else {
+            return Err("cannot lock the pointer")
+        }
+        Ok(PointerGrip { grip: grip })
+    }
+
+    confine_pointer(input: Input, surface: Surface, area: gm.Rect<I32>) -> Result<PointerGrip> {
+        name = global_name("zwp_pointer_constraints_v1", 1)?
+        region = native_region(Region { steps: [RegionStep { area: area add: true }] })?
+        grip = hw_confine_grip(input.device, registry, name, surface.handle, region) else {
+            return Err("cannot confine the pointer")
+        }
+        Ok(PointerGrip { grip: grip })
     }
 }

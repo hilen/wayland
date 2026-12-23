@@ -1,3 +1,5 @@
+import std.system
+
 test modern_surface {
     name = "hilen-modern"
     host = wayland.server(name)?
@@ -189,4 +191,28 @@ test resize_virtual_outputs {
     pump(host, display)?
     expect(display.bind_outputs?.count == 1)
     expect(both[0].snapshot?.bounds.width == 800)
+}
+
+test even_scale {
+    host = wayland.server("even-scale")?
+    host.set_outputs([
+        wayland.Output { bounds: gm.rect<I32>(0, 0, 1920, 1080) }
+        wayland.Output { bounds: gm.rect<I32>(1920, 0, 3840, 2160) scale: 2 }
+    ])?
+    display = wayland.client(Some("even-scale"))?
+    host.poll(200)?
+    pump(host, display)?
+    outputs = display.bind_outputs?
+    pump(host, display)?
+    expect(outputs[0].snapshot?.scale == 1 and outputs[1].snapshot?.bounds.x == 1920)
+    host.even_scale(process_id, 2)?
+    pump(host, display)?
+    low = outputs[0].snapshot?
+    high = outputs[1].snapshot?
+    expect(low.scale == 2 and low.bounds.width == 3840 and low.bounds.height == 2160 and low.bounds.x == 0)
+    expect(high.scale == 2 and high.bounds.width == 3840 and high.bounds.x == 3840)
+    host.even_scale(1, 2)?
+    other = display.bind_outputs?
+    pump(host, display)?
+    expect(other[0].snapshot?.scale == 1)
 }

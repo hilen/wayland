@@ -100,6 +100,14 @@ Server {
         Ok
     }
 
+    even_scale(pid: I32, scale: I32) -> Result {
+        if pid < 0 or scale <= 0 {
+            return Err("expected a process and a positive scale")
+        }
+        hw_set_even_scale(host, pid, scale)
+        Ok
+    }
+
     add_output(output: Output) -> Result {
         bounds = output.bounds
         if bounds.width <= 0 or bounds.height <= 0 or output.scale <= 0 or output.refresh_mhz < 0 {

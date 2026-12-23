@@ -147,7 +147,7 @@ import C <wayland-client.h> {
     hw_set_parent(role: WindowRole, parent: WindowRole) -> Bool
 }
 
-import C <hw_protocols.h> <hw_input.h> <hw_write.h> <hw_data_client.h> {
+import C <hw_protocols.h> <hw_input.h> <hw_lock_client.h> <hw_write.h> <hw_data_client.h> {
     NativeInput {
         type: struct HwInput
         ownership: owned
@@ -164,6 +164,7 @@ import C <hw_protocols.h> <hw_input.h> <hw_write.h> <hw_data_client.h> {
     }
     hw_cursor(device: NativeInput, surface: NativeSurface, x: I32, y: I32) -> Bool
     hw_hide(device: NativeInput) -> Bool
+    hw_follow(device: NativeInput, registry: Registry, name: U32) -> Bool
 }
 
 import C <wayland-client.h> {
@@ -216,6 +217,19 @@ import C <wayland-client.h> {
     wl_region_add(region: NativeRegion, x: I32, y: I32, width: I32, height: I32)
     wl_region_subtract(region: NativeRegion, x: I32, y: I32, width: I32, height: I32)
     hw_apply_region(surface: NativeSurface, region: NativeRegion, input: Bool) -> Bool
+    NativeGrip {
+        type: struct HwGrip
+        ownership: owned
+        drop: hw_grip_free
+    }
+    hw_lock_grip(device: NativeInput, registry: Registry, name: U32, surface: NativeSurface) -> NativeGrip? {
+        lifetime: device
+    }
+    hw_confine_grip(device: NativeInput, registry: Registry, name: U32, surface: NativeSurface, region: NativeRegion) -> NativeGrip? {
+        lifetime: device
+    }
+    hw_grip_active(grip: NativeGrip) -> Bool
+    hw_grip_hint(grip: NativeGrip, x: I32, y: I32) -> Bool
     hw_reset_region(surface: NativeSurface, input: Bool)
     wl_surface_frame(surface: NativeSurface) -> Callback? {
         lifetime: surface

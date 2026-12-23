@@ -7,6 +7,7 @@ POINTER_GESTURES = $(PROTOCOL_DIR)/unstable/pointer-gestures/pointer-gestures-un
 IDLE_INHIBIT = $(PROTOCOL_DIR)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 DATA_CONTROL = $(PROTOCOL_DIR)/staging/ext-data-control/ext-data-control-v1.xml
 VIEWPORTER = $(PROTOCOL_DIR)/stable/viewporter/viewporter.xml
+POINTER_LOCK = $(PROTOCOL_DIR)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml $(PROTOCOL_DIR)/unstable/relative-pointer/relative-pointer-unstable-v1.xml
 
 .PHONY: test
 test:
@@ -18,7 +19,7 @@ protocols:
 	@test -n "$(SCANNER)" && test -f "$(XDG_SHELL)" && test -f "$(LAYER_SHELL)" || { echo "Set SCANNER, XDG_SHELL and LAYER_SHELL"; exit 1; }
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
 	echo '#pragma once' > "$$tmp/all"; \
-	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS) $(POINTER_GESTURES) $(IDLE_INHIBIT) $(DATA_CONTROL) $(VIEWPORTER); do \
+	for xml in "$(XDG_SHELL)" "$(LAYER_SHELL)" $(TEXT_INPUTS) $(POINTER_GESTURES) $(IDLE_INHIBIT) $(DATA_CONTROL) $(VIEWPORTER) $(POINTER_LOCK); do \
 		for side in client-header server-header; do \
 			$(SCANNER) "$$side" < "$$xml" > "$$tmp/side"; \
 			sed '/^\s*\/\*\*/,/\*\//d' "$$tmp/side" >> "$$tmp/all"; \

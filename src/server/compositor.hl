@@ -203,6 +203,13 @@ Scene {
             emit(Event { kind: CursorChanged client: surface.client.clone() })
             return
         }
+        if action == "lock" {
+            emit(Event {
+                kind: PointerLockChanged client: surface.client.clone() argument: width state: surface.state surface: Some(surface)
+                hotspot: gm.Point { x: x / 256 y: y / 256 } released_at: height != 0
+            })
+            return
+        }
         if action == "position" or action == "stack" or action == "unparent" {
             if action == "position" {
                 life.current.role = Child

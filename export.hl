@@ -38,3 +38,5 @@ WindowAction
 ResizeEdge
 ChildSurface
 TextInput
+PointerLock
+PointerGrip
