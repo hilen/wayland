@@ -55,6 +55,10 @@ See the [seat tests](../tests/input.hl) and
 
 ## Clipboard and drag and drop
 
+The compositor can offer its own data with `server.set_clipboard(mime, data)?`.
+The server keeps a copy and transfers it to focused clients without blocking
+the event loop. Replacing the clipboard revokes the previous offers.
+
 Compositors can call `server.enable_data_control?` to support the regular clipboard
 through `ext_data_control_manager_v1`. The process with keyboard focus can use a
 second connection to read or replace the selection. Losing focus blocks reads

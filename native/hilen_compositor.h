@@ -29,6 +29,10 @@ typedef struct HwHost {
     int32_t contacts[32];
     size_t contact_count;
     struct wl_resource *selection, *drag;
+    char *local_mime;
+    uint8_t *local_bytes;
+    size_t local_size;
+    struct wl_list transfers;
     struct xkb_state *keys_state;
     struct wl_display *display;
     struct wl_list surfaces, outputs, watches;
@@ -104,6 +108,7 @@ static void hw_client_new(struct wl_listener *listener, void *data) {
     host->notify("connect", client->id, 0, pid, 0, 0, 0, "", NULL, host->context);
 }
 
+static void hw_clear_local(HwHost *host);
 static void hw_host_gone(struct wl_listener *listener, void *data) {
     HwHost *host = wl_container_of(listener, host, destroyed);
     wl_list_remove(&host->incoming.link);
@@ -114,6 +119,7 @@ static void hw_host_gone(struct wl_listener *listener, void *data) {
         wl_list_remove(&watch->link);
         free(watch);
     }
+    hw_clear_local(host);
     if (host->keys_state) xkb_state_unref(host->keys_state);
     free(host);
 }
@@ -161,6 +167,7 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     wl_list_init(&host->devices);
     wl_list_init(&host->controls);
     wl_list_init(&host->offers);
+    wl_list_init(&host->transfers);
     wl_list_init(&host->texts);
     host->notify = notify;
     host->context = context;

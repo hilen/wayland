@@ -147,7 +147,7 @@ import C <wayland-client.h> {
     hw_set_parent(role: WindowRole, parent: WindowRole) -> Bool
 }
 
-import C <hw_protocols.h> <hw_input.h> <hw_data_client.h> {
+import C <hw_protocols.h> <hw_input.h> <hw_write.h> <hw_data_client.h> {
     NativeInput {
         type: struct HwInput
         ownership: owned

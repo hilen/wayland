@@ -148,6 +148,13 @@ Server {
         Ok
     }
 
+    set_clipboard(mime: Text, data: [U8]) -> Result {
+        if not hw_set_clipboard(host, mime, data) {
+            return Err("cannot publish clipboard data")
+        }
+        Ok
+    }
+
     enable_data_control -> Result {
         if not hw_enable_data_control(host) {
             return Err("cannot register clipboard data control")
