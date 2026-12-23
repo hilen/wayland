@@ -197,9 +197,57 @@ static void hw_unmap(struct wl_surface *surface) {
     wl_surface_commit(surface);
 }
 
+struct HwGraphics;
+extern void hw_graphics_drop(struct HwGraphics *) __attribute__((weak));
+extern bool hw_graphics_read(struct HwGraphics *, uint32_t *) __attribute__((weak));
+
+struct HwShared {
+    struct wl_shm_buffer *shm;
+    struct wl_resource *resource;
+    struct wl_listener destroyed;
+    size_t refs;
+};
+
+static void hw_shared_gone(struct wl_listener *listener, void *data) {
+    struct HwShared *shared = wl_container_of(listener, shared, destroyed);
+    shared->resource = NULL;
+    wl_list_remove(&listener->link);
+}
+
+static struct HwShared *hw_shared_acquire(struct wl_resource *resource, struct wl_shm_buffer *shm) {
+    struct wl_listener *listener = wl_resource_get_destroy_listener(resource, hw_shared_gone);
+    struct HwShared *shared;
+    if (listener) {
+        shared = wl_container_of(listener, shared, destroyed);
+        shared->refs++;
+        return shared;
+    }
+    shared = calloc(1, sizeof *shared);
+    if (!shared) return NULL;
+    shared->refs = 1;
+    shared->shm = wl_shm_buffer_ref(shm);
+    shared->resource = resource;
+    shared->destroyed.notify = hw_shared_gone;
+    wl_resource_add_destroy_listener(resource, &shared->destroyed);
+    return shared;
+}
+
+static void hw_shared_release(struct HwShared *shared) {
+    if (--shared->refs) return;
+    if (shared->resource) {
+        wl_list_remove(&shared->destroyed.link);
+        wl_buffer_send_release(shared->resource);
+    }
+    wl_shm_buffer_unref(shared->shm);
+    free(shared);
+}
+
 typedef struct HwView {
     const uint32_t *pixels;
     size_t count;
+    uint32_t *owned;
+    struct HwGraphics *graphics;
+    struct HwShared *shared;
 } HwView;
 
 #include <stdatomic.h>
@@ -207,17 +255,26 @@ typedef struct HwView {
 struct HwSnapshot {
     atomic_size_t references;
     size_t count;
+    uint32_t *owned;
+    struct HwGraphics *graphics;
+    struct HwShared *shared;
     uint32_t pixels[];
 };
 
-static struct HwSnapshot *hw_snapshot(const HwView *view) {
+static struct HwSnapshot *hw_snapshot(HwView *view) {
     if (!view || view->count > (SIZE_MAX - sizeof(struct HwSnapshot)) / sizeof(uint32_t)) return NULL;
     size_t bytes = view->count * sizeof(uint32_t);
-    struct HwSnapshot *copy = malloc(sizeof *copy + bytes);
+    struct HwSnapshot *copy = malloc(sizeof *copy + (view->owned || view->graphics || view->shared ? 0 : bytes));
     if (!copy) return NULL;
     atomic_init(&copy->references, 1);
     copy->count = view->count;
-    memcpy(copy->pixels, view->pixels, bytes);
+    copy->owned = view->owned;
+    view->owned = NULL;
+    copy->graphics = view->graphics;
+    view->graphics = NULL;
+    copy->shared = view->shared;
+    view->shared = NULL;
+    if (!copy->owned && !copy->graphics && !copy->shared) memcpy(copy->pixels, view->pixels, bytes);
     return copy;
 }
 
@@ -226,12 +283,62 @@ static void hw_snapshot_retain(struct HwSnapshot *copy) {
 }
 
 static void hw_snapshot_free(struct HwSnapshot *copy) {
-    if (atomic_fetch_sub_explicit(&copy->references, 1, memory_order_acq_rel) == 1) free(copy);
+    if (atomic_fetch_sub_explicit(&copy->references, 1, memory_order_acq_rel) == 1) {
+        if (copy->graphics) hw_graphics_drop(copy->graphics);
+        if (copy->shared) hw_shared_release(copy->shared);
+        free(copy->owned);
+        free(copy);
+    }
 }
 
-static const uint32_t *hw_copy(const struct HwSnapshot *copy, size_t *count) {
+static struct HwGraphics *hw_graphics(struct HwSnapshot *copy) {
+    return copy->graphics;
+}
+
+static const uint32_t *hw_begin_read(struct HwSnapshot *copy, size_t *count, size_t *stride) {
+    if (copy->shared) {
+        *stride = wl_shm_buffer_get_stride(copy->shared->shm);
+        wl_shm_buffer_begin_access(copy->shared->shm);
+        *count = copy->count;
+        return wl_shm_buffer_get_data(copy->shared->shm);
+    }
+    if (copy->graphics && !copy->owned) {
+        copy->owned = calloc(copy->count, sizeof(uint32_t));
+        if (!copy->owned || !hw_graphics_read(copy->graphics, copy->owned)) {
+            free(copy->owned);
+            copy->owned = NULL;
+            *count = 0;
+            return NULL;
+        }
+    }
     *count = copy->count;
-    return copy->pixels;
+    return copy->owned ? copy->owned : copy->pixels;
+}
+
+static const uint32_t *hw_copy(struct HwSnapshot *copy, size_t *count) {
+    size_t stride = 0;
+    const uint32_t *data = hw_begin_read(copy, count, &stride);
+    if (!copy->shared) return data;
+    size_t row = (size_t)wl_shm_buffer_get_width(copy->shared->shm) * 4;
+    if (stride == row) return data;
+    copy->owned = malloc(*count * 4);
+    if (!copy->owned) {
+        *count = 0;
+        return NULL;
+    }
+    int height = wl_shm_buffer_get_height(copy->shared->shm);
+    for (int y = 0; y < height; y++) {
+        memcpy((char *)copy->owned + row * y, (const char *)data + stride * y, row);
+    }
+    return copy->owned;
+}
+
+static void hw_copy_end(struct HwSnapshot *copy) {
+    if (copy->shared) wl_shm_buffer_end_access(copy->shared->shm);
+    if (copy->graphics || copy->shared) {
+        free(copy->owned);
+        copy->owned = NULL;
+    }
 }
 
 #include <poll.h>

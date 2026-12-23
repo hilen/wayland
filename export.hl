@@ -10,6 +10,8 @@ Surface
 EventKind
 Event
 SurfaceState
+FrameSnapshot
+SnapshotPixels
 Client
 ServerSurface
 Subscription

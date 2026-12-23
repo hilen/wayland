@@ -30,6 +30,33 @@ server(name: Text) -> Result<Server> {
 }
 
 Server {
+    wake_once(fd: I32) -> Bool {
+        hw_watch_fd(host, fd, true)
+    }
+
+    notified = hw_notified(host)
+
+    wake_on(fd: I32) -> Result {
+        if not hw_watch_fd(host, fd, false) {
+            return Err("cannot watch the descriptor")
+        }
+        Ok
+    }
+
+    frames_pending = hw_frames_pending(host)
+
+    retain_shm {
+        hw_retain_shm(host)
+    }
+
+    pace_frames {
+        hw_pace_frames(host)
+    }
+
+    frame_done(id: U64, refresh_mhz: I32) -> I32 {
+        hw_frame_done(host, id, refresh_mhz)
+    }
+
     dispatch(timeout_ms: I32) -> Result {
         if compositor.count > 0 and timeout_ms > 0 {
             poll(0)?

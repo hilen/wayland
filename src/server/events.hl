@@ -21,6 +21,11 @@ FrameSnapshot {
 FrameSnapshot {
     clone { hw_snapshot_retain(storage) }
     drop { hw_snapshot_free(storage) }
+    pixels -> [U32] {
+        data = hw_copy(storage)
+        hw_copy_end(storage)
+        data
+    }
 }
 
 SurfaceState {
@@ -28,7 +33,11 @@ SurfaceState {
         frame = snapshot.clone() else {
             return None
         }
-        Some(Image { width: frame.width height: frame.height alpha: frame.alpha pixels: hw_copy(frame.storage) })
+        data = frame.pixels
+        if data.is_empty {
+            return None
+        }
+        Some(Image { width: frame.width height: frame.height alpha: frame.alpha pixels: data })
     }
 }
 
@@ -55,6 +64,7 @@ SurfaceState {
     margins: [I32] = []
     snapshot: FrameSnapshot? = None
     revision: I64 = 0
+    buffer_revision: I64 = 0
     damage: [gm.Rect<I32>] = []
     buffer_damage: [gm.Rect<I32>] = []
     scale: I32 = 1

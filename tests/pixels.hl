@@ -68,6 +68,52 @@ test frame_regions {
     expect(committed.input_region.contains(gm.Point { x: 20 y: 20 }))
 }
 
+test paced_frame {
+    name = "hilen-paced"
+    host = wayland.server(name)?
+    host.pace_frames()
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    surface = display.bind_surface?
+    first = surface.frame?
+    second = surface.frame?
+    surface.commit()
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    id = queue.next?.event.surface?.id
+    expect(not first.done and not second.done)
+    expect(host.frame_done(id, 60000) == -1)
+    pump(host, display)?
+    expect(first.done and second.done)
+}
+
+test pixel_retained_window {
+    name = "hilen-retained-window"
+    host = wayland.server(name)?
+    host.retain_shm()
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    window = display.window("Buffer lifetime", "pixels")?
+    pump(host, display)?
+    first = display.buffer(2, 2, false)?
+    first.write([1 2 3 4])?
+    window.present(first)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    queue.dispatch
+    expect(first.busy)
+    second = display.buffer(2, 2, false)?
+    second.write([5 6 7 8])?
+    window.present(second)?
+    pump(host, display)?
+    latest = queue.next?
+    expect(latest.event.state.image?.pixels[0] == 5)
+    expect(not first.busy and second.busy)
+}
+
 test pixel_lifetime {
     name = "hilen-retained-pixels"
     host = wayland.server(name)?

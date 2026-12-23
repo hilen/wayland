@@ -22,8 +22,9 @@ The Hilen server and client support these interface versions.
 - Text input v3 up to interface version 2. The server also accepts v1.
 
 Shared memory works without a graphics backend. A compositor that supplies
-native buffer import and pixel callbacks can call `enable_dmabuf` with its
-renderer descriptor. The call fails if the provider is unavailable.
+native buffer import can call `enable_dmabuf` with its renderer descriptor.
+The provider supplies acquire, release signal, pixel readback and drop
+callbacks. The renderer can keep the graphics buffer until it finishes drawing.
 The compositor supplies its own renderer and display backend. A client must check optional globals
 before using them. A failed operation returns a Hilen error. After a
 fatal protocol error, discard the connection and create a new one.

@@ -286,6 +286,7 @@ Scene {
         } else {
             if staged.contains(id) {
                 life.current.snapshot = staged[id].clone()
+                life.current.buffer_revision = life.current.revision + 1
                 staged.remove(id)
             } else if cached.contains(id) {
                 life.current = cached[id].clone()

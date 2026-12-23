@@ -10,6 +10,12 @@ static const struct wl_region_interface hw_wl_region_requests;
 
 typedef void (*HwNotify)(const char *, uint64_t, uint64_t, int32_t, int32_t, int32_t, int32_t, const char *, HwView *, void *);
 
+struct HwWatch {
+    struct HwHost *host;
+    struct wl_list link;
+    struct wl_event_source *source;
+};
+
 typedef struct HwHost {
     struct wl_listener incoming;
     struct wl_listener destroyed;
@@ -25,9 +31,10 @@ typedef struct HwHost {
     struct wl_resource *selection, *drag;
     struct xkb_state *keys_state;
     struct wl_display *display;
-    struct wl_list surfaces, outputs;
+    struct wl_list surfaces, outputs, watches;
     int32_t width, height, scale;
     unsigned output_count;
+    bool paced, notified, retain_shm;
 } HwHost;
 
 typedef struct HwClient {
@@ -62,11 +69,13 @@ typedef struct HwSurface {
     struct wl_listener buffer_gone;
     struct wl_resource *buffer;
     bool attached;
+    int64_t last_frame_ns;
     unsigned inhibitors;
 } HwSurface;
 
 typedef struct HwFrame {
-    bool committed, release;
+    bool committed, ready, release;
+    struct wl_listener released;
     struct wl_list link;
     struct wl_resource *resource;
 } HwFrame;
@@ -99,6 +108,12 @@ static void hw_host_gone(struct wl_listener *listener, void *data) {
     HwHost *host = wl_container_of(listener, host, destroyed);
     wl_list_remove(&host->incoming.link);
     wl_list_remove(&host->destroyed.link);
+    struct HwWatch *watch, *next;
+    wl_list_for_each_safe(watch, next, &host->watches, link) {
+        wl_event_source_remove(watch->source);
+        wl_list_remove(&watch->link);
+        free(watch);
+    }
     if (host->keys_state) xkb_state_unref(host->keys_state);
     free(host);
 }
@@ -137,6 +152,7 @@ static bool hw_start(struct wl_display *display, HwNotify notify, void *context)
     host->display = display;
     host->scale = 1;
     wl_list_init(&host->surfaces);
+    wl_list_init(&host->watches);
     wl_list_init(&host->outputs);
     wl_list_init(&host->pointers);
     wl_list_init(&host->swipes);
@@ -268,6 +284,7 @@ static void hw_wl_surface_damage_buffer_impl(struct wl_client *c, struct wl_reso
 static void hw_frame_gone(struct wl_resource *resource) {
     HwFrame *frame = wl_resource_get_user_data(resource);
     wl_list_remove(&frame->link);
+    if (frame->released.notify) wl_list_remove(&frame->released.link);
     free(frame);
 }
 
@@ -310,10 +327,20 @@ static void hw_buffer_gone(struct wl_listener *listener, void *data) {
 }
 
 extern bool hw_dmabuf_provider(struct wl_display *, int) __attribute__((weak));
-extern uint32_t *hw_dmabuf_pixels(struct wl_display *, struct wl_resource *, int32_t *, int32_t *, bool *) __attribute__((weak));
+extern struct HwGraphics *hw_graphics_acquire(struct wl_display *, struct wl_resource *,
+    int32_t *, int32_t *, bool *) __attribute__((weak));
 
-static bool hw_enable_dmabuf(struct wl_display *display, int32_t fd) {
-    return fd >= 0 && hw_dmabuf_provider && hw_dmabuf_pixels && hw_dmabuf_provider(display, fd);
+extern struct wl_signal *hw_graphics_release(struct HwGraphics *) __attribute__((weak));
+
+static void hw_release_done(struct wl_listener *listener, void *data) {
+    HwFrame *frame = wl_container_of(listener, frame, released);
+    wl_callback_send_done(frame->resource, 0);
+    wl_resource_destroy(frame->resource);
+}
+
+static bool hw_enable_dmabuf(struct wl_display *display, int fd) {
+    return fd >= 0 && hw_dmabuf_provider && hw_graphics_acquire && hw_graphics_drop &&
+        hw_graphics_read && hw_graphics_release && hw_dmabuf_provider(display, fd);
 }
 
 static void hw_surface_monitor(HwSurface *surface, struct HwOutput *output);
@@ -334,18 +361,26 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
     if (!shm) {
         int32_t w, h;
         bool alpha;
-        uint32_t *pixels = hw_dmabuf_pixels ? hw_dmabuf_pixels(s->host->display, buffer, &w, &h, &alpha) : NULL;
-        if (!pixels || w <= 0 || h <= 0 || w % s->scale || h % s->scale || (int64_t)w * h > INT32_MAX / 4) {
-            free(pixels);
+        struct HwGraphics *graphics = hw_graphics_acquire ?
+            hw_graphics_acquire(s->host->display, buffer, &w, &h, &alpha) : NULL;
+        if (!graphics || w <= 0 || h <= 0 || w % s->scale || h % s->scale || (int64_t)w * h > INT32_MAX / 4) {
+            if (graphics) hw_graphics_drop(graphics);
             wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SIZE, "unsupported buffer or scale");
             return false;
         }
         s->buffer_w = w;
         s->buffer_h = h;
-        HwView view = {pixels, (size_t)w * h};
+        HwView view = {.count = (size_t)w * h, .graphics = graphics};
+        HwFrame *frame, *next;
+        wl_list_for_each_safe(frame, next, &s->frames, link) {
+            if (!frame->release) continue;
+            wl_list_remove(&frame->link);
+            wl_list_init(&frame->link);
+            frame->released.notify = hw_release_done;
+            wl_signal_add(hw_graphics_release(graphics), &frame->released);
+        }
         s->host->notify("pixels", s->client, s->id, w, h, alpha, 0, "", &view, s->host->context);
-        free(pixels);
-        wl_buffer_send_release(buffer);
+        if (view.graphics) hw_graphics_drop(view.graphics);
         return true;
     }
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
@@ -359,6 +394,22 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
     s->buffer_w = w;
     s->buffer_h = h;
     size_t bytes = (size_t)w * h * 4;
+    // Panels and cursors can reuse a single buffer as soon as the copy completes.
+    bool retain = s->host->retain_shm && s->top && stride % 4 == 0;
+    HwFrame *ticket;
+    wl_list_for_each(ticket, &s->frames, link) {
+        if (ticket->release) retain = false;
+    }
+    if (retain) {
+        HwView view = {.count = bytes / 4, .shared = hw_shared_acquire(buffer, shm)};
+        if (!view.shared) {
+            wl_resource_post_no_memory(resource);
+            return false;
+        }
+        s->host->notify("pixels", s->client, s->id, w, h, format == WL_SHM_FORMAT_ARGB8888, 0, "", &view, s->host->context);
+        if (view.shared) hw_shared_release(view.shared);
+        return true;
+    }
     uint32_t *copy = stride == w * 4 ? NULL : malloc(bytes);
     if (stride != w * 4 && !copy) {
         wl_resource_post_no_memory(resource);
@@ -370,10 +421,10 @@ static bool hw_pixels_commit(HwSurface *s, struct wl_resource *resource) {
         for (int32_t y = 0; y < h; y++)
             memcpy(copy + (size_t)y * w, data + (size_t)y * stride, w * 4);
     }
-    HwView view = {copy ? copy : (const uint32_t *)data, bytes / 4};
+    HwView view = {.pixels = copy ? copy : (const uint32_t *)data, .count = bytes / 4, .owned = copy};
     s->host->notify("pixels", s->client, s->id, w, h, format == WL_SHM_FORMAT_ARGB8888, 0, "", &view, s->host->context);
     wl_shm_buffer_end_access(shm);
-    free(copy);
+    free(view.owned);
     wl_buffer_send_release(buffer);
     return true;
 }
@@ -389,19 +440,58 @@ static bool hw_synchronized(HwSurface *s) {
     return false;
 }
 
+static void hw_retain_shm(struct wl_display *display) {
+    hw_host(display)->retain_shm = true;
+}
+
+static void hw_pace_frames(struct wl_display *display) {
+    hw_host(display)->paced = true;
+}
+
+static bool hw_frames_pending(struct wl_display *display) {
+    HwHost *host = hw_host(display);
+    HwSurface *surface;
+    wl_list_for_each(surface, &host->surfaces, link) {
+        if (!wl_list_empty(&surface->frames)) return true;
+    }
+    return false;
+}
+
+static int32_t hw_send_frames(HwSurface *s, int32_t refresh) {
+    if (wl_list_empty(&s->frames)) return -1;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int64_t ns = now.tv_sec * 1000000000LL + now.tv_nsec;
+    HwFrame *frame, *next;
+    wl_list_for_each_safe(frame, next, &s->frames, link) {
+        if (!frame->ready) continue;
+        if (refresh > 0) {
+            int64_t remaining = s->last_frame_ns + 1000000000000LL / refresh - ns;
+            if (remaining > 0) return (remaining + 999999) / 1000000;
+        }
+        wl_callback_send_done(frame->resource, ns / 1000000);
+        wl_resource_destroy(frame->resource);
+        s->last_frame_ns = ns;
+        refresh = 0;
+    }
+    return -1;
+}
+
+static int32_t hw_frame_done(struct wl_display *display, uint64_t id, int32_t refresh) {
+    HwSurface *s = hw_find(display, id);
+    return s ? hw_send_frames(s, refresh) : -1;
+}
+
 static void hw_present_tree(HwSurface *s, bool inherited) {
     if (s->cached) {
         s->host->notify("apply", s->client, s->id, 0, 0, 0, 0, "", NULL, s->host->context);
         s->cached = false;
     }
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    HwFrame *frame, *next;
-    wl_list_for_each_safe(frame, next, &s->frames, link) {
-        if (!frame->committed) continue;
-        wl_callback_send_done(frame->resource, now.tv_sec * 1000 + now.tv_nsec / 1000000);
-        wl_resource_destroy(frame->resource);
+    HwFrame *frame;
+    wl_list_for_each(frame, &s->frames, link) {
+        if (frame->committed) frame->ready = true;
     }
+    if (!s->host->paced) hw_send_frames(s, 0);
     HwSurface *child;
     wl_list_for_each(child, &s->host->surfaces, link) {
         if (child->sub_parent != s->id) continue;

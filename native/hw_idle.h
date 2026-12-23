@@ -68,6 +68,37 @@ static int hw_wake(int fd, uint32_t events, void *data) {
     return 0;
 }
 
+static int hw_wake_once(int fd, uint32_t events, void *data) {
+    struct HwWatch *watch = data;
+    watch->host->notified = true;
+    wl_event_source_remove(watch->source);
+    wl_list_remove(&watch->link);
+    free(watch);
+    return 0;
+}
+
+static bool hw_notified(struct wl_display *display) {
+    HwHost *host = hw_host(display);
+    bool ready = host->notified;
+    host->notified = false;
+    return ready;
+}
+
+static bool hw_watch_fd(struct wl_display *display, int32_t fd, bool once) {
+    HwHost *host = hw_host(display);
+    struct HwWatch *watch = calloc(1, sizeof *watch);
+    if (!watch) return false;
+    watch->host = host;
+    watch->source = wl_event_loop_add_fd(wl_display_get_event_loop(display), fd, WL_EVENT_READABLE,
+        once ? hw_wake_once : hw_wake, watch);
+    if (!watch->source) {
+        free(watch);
+        return false;
+    }
+    wl_list_insert(&host->watches, &watch->link);
+    return true;
+}
+
 static int32_t hw_dispatch_with(struct wl_event_loop *loop, int32_t fd, int32_t timeout) {
     struct wl_event_source *source = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, hw_wake, NULL);
     if (!source) return -1;

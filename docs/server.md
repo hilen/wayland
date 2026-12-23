@@ -56,10 +56,18 @@ the client's request and carries its argument. The application decides
 whether to move, resize, maximize or minimize the window. Honor panel
 anchors and exclusive zones when allocating desktop space.
 
-The server copies supported shared-memory buffers on commit and releases
-them. It completes frame callbacks when it applies a commit. These callbacks
-do not measure monitor refresh or physical presentation. A compositor
-still needs its own rendering, output scheduling and input device integration.
+By default the server copies shared memory on commit and releases the buffer.
+Call `server.retain_shm()` to let a renderer read aligned toplevel buffers
+directly. The client can reuse a retained buffer after the last snapshot
+and renderer reference are gone. Panels, cursors and commits with explicit
+release requests still get copies.
+
+By default the server completes frame callbacks when it applies a commit.
+Call `server.pace_frames()` to take over scheduling. When `frames_pending`
+is true, call `frame_done(id, refresh_mhz)` for visible surfaces. Pass zero
+after submitting a frame. A positive refresh rate limits callback frequency.
+The result gives the delay in milliseconds before retrying, or -1 when
+the surface needs no timer.
 
 See [event and lifetime tests](../tests/surfaces.hl) and
 [the independent client test server](../tests/interop/main.hl).
@@ -69,7 +77,8 @@ See [event and lifetime tests](../tests/surfaces.hl) and
 - Call `enable_viewporter` if the renderer supports cropping and scaling. On commit, `viewport_source` gives the crop in units of 1/256 of a surface coordinate after buffer transform and scale. `viewport_destination` gives the logical size in whole units. A zero width means the corresponding setting is unset. Apply the crop before scaling to the destination.
 
 - `SurfaceState.window_geometry` is the client rectangle in surface coordinates. It takes effect on commit. A zero size means the client has not supplied a rectangle. Window managers can size a window by its visible rectangle and still draw shadows from the full image.
-- A queued event retains its own pixel snapshot. A destroyed surface keeps its final state. Reading `state.image` copies the pixels into a Hilen image. Reuse that image while the revision stays the same.
+- A queued event retains its own `FrameSnapshot`. A destroyed surface keeps its final state. Reading `state.image` copies the pixels into a Hilen image. Reuse that image while `buffer_revision` stays the same.
 - `set_outputs` updates the advertised output list. `surface_output` associates a live surface with a zero-based output index and updates its preferred scale.
 - `poll_with` waits for Wayland traffic or activity on another descriptor. The caller handles the external events.
+- `wake_on` watches a descriptor for the server lifetime. `wake_once` removes its watch after the first event. Reading `notified` clears the flag for one-time events.
 - `enable_idle` registers idle inhibition. Use `inhibited` to check a surface. The compositor decides which surfaces are visible and whether to defer an idle action.
