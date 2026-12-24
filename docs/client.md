@@ -43,6 +43,8 @@ events. Stop presenting when `closed` becomes true.
   The constraint bits in `WindowState` are left 1, right 2, top 4 and bottom 8.
 - `begin_move` and `begin_resize` use the current button press on the
   window. A `ResizeEdge` selects one of four sides or four corners.
+  `window.state.resizing` tells you when the compositor is resizing the
+  window. Draw the final size when the compositor clears this flag.
 - `display.popup(parent, bounds)` creates a child window. Keep the parent
   alive. `reposition` takes new bounds and a token. Read `reposition_token`
   after dispatch to match the response.

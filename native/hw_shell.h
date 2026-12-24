@@ -26,7 +26,8 @@ static void hw_role_gone(struct wl_resource *r) {
     if (s->layer == r) s->layer = NULL;
     if (s->xdg == r) s->xdg = NULL;
     s->configured = s->mapped = false;
-    s->configure = s->acknowledged = 0;
+    s->configure = s->acknowledged = s->committed_configure = 0;
+    s->resizing = false;
 }
 
 static bool hw_configure_surface(HwSurface *s, int32_t w, int32_t h) {
@@ -45,10 +46,11 @@ static bool hw_configure_surface(HwSurface *s, int32_t w, int32_t h) {
     } else {
         int version = wl_resource_get_version(s->top);
         if (version >= 4) xdg_toplevel_send_configure_bounds(s->top, s->host->width, s->host->height);
-        uint32_t values[8];
+        uint32_t values[9];
         size_t count = 0;
         if (s->maximized) values[count++] = XDG_TOPLEVEL_STATE_MAXIMIZED;
         if (s->fullscreen) values[count++] = XDG_TOPLEVEL_STATE_FULLSCREEN;
+        if (s->resizing) values[count++] = XDG_TOPLEVEL_STATE_RESIZING;
         if (s->activated) values[count++] = XDG_TOPLEVEL_STATE_ACTIVATED;
         if (version >= 6 && s->suspended) values[count++] = XDG_TOPLEVEL_STATE_SUSPENDED;
         if (version >= 7) {
@@ -110,7 +112,8 @@ static bool hw_shell_commit(HwSurface *s) {
         }
         if (s->attached && !s->buffer && s->mapped) {
             s->serials.size = 0;
-            s->configure = s->acknowledged = 0;
+            s->configure = s->acknowledged = s->committed_configure = 0;
+            s->resizing = false;
             s->configured = false;
         }
     }
@@ -396,7 +399,7 @@ typedef struct HwWindow {
     struct zwlr_layer_shell_v1 *shell;
     struct zwlr_layer_surface_v1 *layer;
     int32_t width, height;
-    bool ready, closed, maximized, fullscreen, activated, suspended;
+    bool ready, closed, maximized, fullscreen, activated, suspended, resizing;
     int32_t bound_w, bound_h;
     uint32_t constrained, capabilities, token;
 } HwWindow;
@@ -411,13 +414,14 @@ static void hw_top_configure(void *data, struct xdg_toplevel *top, int32_t width
     HwWindow *w = data;
     w->width = width;
     w->height = height;
-    w->maximized = w->fullscreen = w->activated = w->suspended = false;
+    w->maximized = w->fullscreen = w->activated = w->suspended = w->resizing = false;
     w->constrained = 0;
     uint32_t *value;
     wl_array_for_each(value, states) {
         if (*value == XDG_TOPLEVEL_STATE_MAXIMIZED) w->maximized = true;
         if (*value == XDG_TOPLEVEL_STATE_FULLSCREEN) w->fullscreen = true;
         if (*value == XDG_TOPLEVEL_STATE_ACTIVATED) w->activated = true;
+        if (*value == XDG_TOPLEVEL_STATE_RESIZING) w->resizing = true;
         if (*value == XDG_TOPLEVEL_STATE_SUSPENDED) w->suspended = true;
         if (*value >= XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT && *value <= XDG_TOPLEVEL_STATE_CONSTRAINED_BOTTOM)
             w->constrained |= 1u << (*value - XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT);
@@ -577,13 +581,19 @@ static HwWindow *hw_popup_window(struct wl_surface *surface, struct wl_registry 
 static int32_t hw_popup_x(HwWindow *w) { return w->x; }
 static int32_t hw_popup_y(HwWindow *w) { return w->y; }
 
+static bool hw_configure_pending(struct wl_display *d, uint64_t id) {
+    HwSurface *s = hw_find(d, id);
+    return s && s->top && (s->serials.size || s->committed_configure != s->configure);
+}
+
 static bool hw_configure_window(struct wl_display *d, uint64_t id, int32_t w, int32_t h,
-                                bool maximized, bool fullscreen, bool active, bool suspended, uint32_t constrained) {
+                                bool maximized, bool fullscreen, bool active, bool suspended, uint32_t constrained, bool resizing) {
     HwSurface *s = hw_find(d, id);
     if (!s || !s->top || w < 0 || h < 0) return false;
     s->maximized = maximized;
     s->fullscreen = fullscreen;
     s->activated = active;
+    s->resizing = resizing;
     s->suspended = suspended;
     s->constrained = constrained;
     return hw_configure_surface(s, w, h);
@@ -592,6 +602,7 @@ static bool hw_configure_window(struct wl_display *d, uint64_t id, int32_t w, in
 static bool hw_maximized(HwWindow *w) { return w->maximized; }
 static bool hw_full(HwWindow *w) { return w->fullscreen; }
 static bool hw_active(HwWindow *w) { return w->activated; }
+static bool hw_resizing(HwWindow *w) { return w->resizing; }
 
 static bool hw_action(HwWindow *w, uint32_t action) {
     if (!w->top || w->closed) return false;

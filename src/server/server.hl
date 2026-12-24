@@ -139,9 +139,11 @@ Server {
 }
 
 Server {
+    configure_pending(surface: ServerSurface) -> Bool = hw_configure_pending(host, surface.id)
+
     configure_window(surface: ServerSurface, size: gm.Size<I32>, state: WindowState) -> Result {
         surface.require_live?
-        if not hw_configure_window(host, surface.id, size.width, size.height, state.maximized, state.fullscreen, state.active, state.suspended, state.constrained) {
+        if not hw_configure_window(host, surface.id, size.width, size.height, state.maximized, state.fullscreen, state.active, state.suspended, state.constrained, state.resizing) {
             return Err("cannot configure a toplevel window")
         }
         Ok

@@ -59,7 +59,8 @@ import C "wayland-server" <wayland-server-core.h> <hw_pixels.h> <hw_protocols.h>
     hw_key(display: Host, time: U32, code: U32, down: Bool) -> Bool
     hw_touch(display: Host, kind: I32, time: U32, id: I32, x: I32, y: I32) -> Bool
     hw_shells(display: Host) -> Bool
-    hw_configure_window(display: Host, id: U64, width: I32, height: I32, maximized: Bool, fullscreen: Bool, active: Bool, suspended: Bool, constrained: U32) -> Bool
+    hw_configure_pending(display: Host, id: U64) -> Bool
+    hw_configure_window(display: Host, id: U64, width: I32, height: I32, maximized: Bool, fullscreen: Bool, active: Bool, suspended: Bool, constrained: U32, resizing: Bool) -> Bool
     hw_configure(display: Host, id: U64, width: I32, height: I32) -> Bool
     hw_close(display: Host, id: U64) -> Bool
     hw_output(display: Host, x: I32, y: I32, width: I32, height: I32, scale: I32, refresh: I32) -> Bool

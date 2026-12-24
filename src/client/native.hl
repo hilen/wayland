@@ -181,6 +181,7 @@ import C <wayland-client.h> {
     hw_maximized(role: WindowRole) -> Bool
     hw_full(role: WindowRole) -> Bool
     hw_active(role: WindowRole) -> Bool
+    hw_resizing(role: WindowRole) -> Bool
     hw_action(role: WindowRole, action: U32) -> Bool
     hw_interactive(role: WindowRole, input: NativeInput, surface: NativeSurface, edges: U32) -> Bool
     hw_exchange(input: NativeInput, registry: Registry, name: U32, version: U32) -> NativeExchange? {

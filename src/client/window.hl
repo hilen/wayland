@@ -148,6 +148,7 @@ Display {
 }
 
 WindowState {
+    resizing: Bool = false
     maximized: Bool = false
     fullscreen: Bool = false
     active: Bool = false
@@ -175,7 +176,7 @@ ResizeEdge {
 }
 
 Window {
-    state = WindowState { maximized: hw_maximized(role) fullscreen: hw_full(role) active: hw_active(role) suspended: hw_suspended(role) constrained: hw_constrained(role) }
+    state = WindowState { maximized: hw_maximized(role) fullscreen: hw_full(role) active: hw_active(role) suspended: hw_suspended(role) constrained: hw_constrained(role) resizing: hw_resizing(role) }
 
     request(action: WindowAction) -> Result {
         code: U32 = action {

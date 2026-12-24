@@ -67,10 +67,11 @@ typedef struct HwSurface {
     int32_t sub_x, sub_y;
     bool sync, cached, positioned, above;
     struct wl_array serials;
-    uint32_t configure, acknowledged, anchors, layer_id, desired_w, desired_h;
+    uint32_t configure, acknowledged, committed_configure;
+    uint32_t anchors, layer_id, desired_w, desired_h;
     int32_t exclusive, output_w, output_h;
     bool configured, mapped, cursor;
-    bool maximized, fullscreen, activated, suspended;
+    bool maximized, fullscreen, activated, suspended, resizing;
     uint32_t constrained, exclusive_edge;
     struct wl_listener buffer_gone;
     struct wl_resource *buffer;
@@ -533,6 +534,7 @@ static void hw_wl_surface_commit_impl(struct wl_client *client, struct wl_resour
         }
     }
     if (!hw_shell_commit(s) || !hw_pixels_commit(s, resource) || !hw_viewport_commit(s)) return;
+    s->committed_configure = s->acknowledged;
     wl_list_for_each_safe(frame, next, &s->frames, link) {
         if (frame->release) {
             wl_callback_send_done(frame->resource, 0);

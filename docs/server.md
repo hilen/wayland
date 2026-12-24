@@ -51,6 +51,11 @@ and the optional image.
 ## Compositor decisions
 
 `configure` sends a size. `configure_window` also supplies a `WindowState`.
+Set `resizing` during an interactive resize and clear it on the final request.
+`configure_pending(surface)` stays true until the client acknowledges the
+latest toplevel configuration and commits the surface. An unrelated buffer
+update or an acknowledgement alone leaves the request pending.
+
 `close` requests that the client close a window. A `WindowRequest` names
 the client's request and carries its argument. The application decides
 whether to move, resize, maximize or minimize the window. Honor panel

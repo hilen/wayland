@@ -119,6 +119,49 @@ test window_controls {
     expect(resize.request == "resize" and resize.argument == 10)
 }
 
+test resize_commit_order {
+    name = "hilen-resize-order"
+    host = wayland.server(name)?
+    display = wayland.client(Some(name))?
+    host.poll(200)?
+    pump(host, display)?
+    top = display.window("Resize", "notes")?
+    pump(host, display)?
+    pump(host, display)?
+    queue = host.compositor.clone()
+    peer = queue.next?
+    window = queue.next?.event.surface?
+    image = display.buffer(10, 10, false)?
+    top.present(image)?
+    pump(host, display)?
+    expect(not host.configure_pending(window))
+
+    active = wayland.WindowState { resizing: true }
+    host.configure_window(window, gm.Size { width: 20 height: 10 }, active.clone())?
+    // This redraw predates the client's receipt of the resize.
+    unrelated = display.buffer(10, 10, false)?
+    top.present(unrelated)?
+    pump(host, display)?
+    expect(top.state.resizing and host.configure_pending(window))
+    pump(host, display)?
+    expect(host.configure_pending(window))
+
+    host.configure_window(window, gm.Size { width: 30 height: 10 }, active)?
+    top.surface.commit()
+    pump(host, display)?
+    expect(host.configure_pending(window))
+    top.surface.commit()
+    pump(host, display)?
+    expect(not host.configure_pending(window))
+
+    host.configure_window(window, gm.Size { width: 30 height: 10 }, wayland.WindowState {})?
+    pump(host, display)?
+    expect(not top.state.resizing)
+    top.surface.commit()
+    pump(host, display)?
+    expect(not host.configure_pending(window))
+}
+
 test panel_disconnect {
     host = wayland.server("hilen-panel-disconnect")?
     host.add_output(wayland.Output { bounds: gm.rect<I32>(0, 0, 640, 480) })?
